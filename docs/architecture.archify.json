@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "traefik-forwarder: путь запроса к локальному порту",
+    "output": "docs/architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "users",
+      "type": "external",
+      "label": "Пользователь",
+      "sublabel": "браузер / API-клиент",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "traefik",
+      "type": "cloud",
+      "label": "Traefik",
+      "sublabel": ":443, wildcard TLS",
+      "pos": [
+        250,
+        300
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "Host-маршрутизация"
+    },
+    {
+      "id": "tfwd",
+      "type": "backend",
+      "label": "tfwd",
+      "sublabel": "контейнер :8080",
+      "pos": [
+        470,
+        300
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "tfw",
+      "type": "backend",
+      "label": "tfw",
+      "sublabel": "клиент на ноутбуке",
+      "pos": [
+        680,
+        300
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "app",
+      "type": "backend",
+      "label": "Локальный сервис",
+      "sublabel": "localhost:3000",
+      "pos": [
+        890,
+        300
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "routers",
+      "type": "database",
+      "label": "tunnels.yml",
+      "sublabel": "динамические роутеры",
+      "pos": [
+        250,
+        150
+      ],
+      "size": [
+        160,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Хост с Traefik (Docker)",
+      "wraps": [
+        "traefik",
+        "tfwd",
+        "routers"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Ноутбук разработчика",
+      "wraps": [
+        "tfw",
+        "app"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "users-traefik",
+      "from": "users",
+      "to": "traefik",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "traefik-tfwd",
+      "from": "traefik",
+      "to": "tfwd",
+      "label": "HTTP по Host"
+    },
+    {
+      "id": "tfwd-tfw",
+      "from": "tfwd",
+      "to": "tfw",
+      "label": "yamux в WSS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tfw-app",
+      "from": "tfw",
+      "to": "app",
+      "label": "TCP/TLS"
+    },
+    {
+      "id": "tfwd-write",
+      "from": "tfwd",
+      "to": "routers",
+      "label": "пишет роутеры",
+      "fromSide": "top",
+      "toSide": "right"
+    },
+    {
+      "id": "traefik-read",
+      "from": "traefik",
+      "to": "routers",
+      "label": "читает (file provider)",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Вход",
+      "items": [
+        "Traefik терминирует TLS для wildcard-домена",
+        "Запрос уходит в tfwd по заголовку Host"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Сервер",
+      "items": [
+        "tfwd проверяет токен и держит реестр туннелей",
+        "На каждый туннель — роутер в tunnels.yml",
+        "Прокси умеет SSE и WebSocket"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Клиент",
+      "items": [
+        "tfw держит WSS+yamux к серверу",
+        "Перекладывает байты в локальный порт",
+        "UI на 127.0.0.1:4040, режим демона"
+      ]
+    }
+  ]
+}
