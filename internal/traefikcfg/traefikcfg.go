@@ -53,14 +53,21 @@ func Render(domain string, names []string, version string, now time.Time) ([]byt
 		}
 	}
 
+	var b strings.Builder
+	fmt.Fprintf(&b, "# СГЕНЕРИРОВАНО tfwd %s в %s. Не редактировать: файл перезаписывается.\n", version, now.UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "# Туннелей: %d. Управление — через tfw/tfwd, не вручную.\n", len(sorted))
+
+	// Пустую конфигурацию Traefik не принимает: "http cannot be a standalone
+	// element", "routers cannot be a standalone element" (file provider, v3.x).
+	// Поэтому при отсутствии туннелей файл остаётся только с шапкой.
+	if len(sorted) == 0 {
+		return []byte(b.String()), nil
+	}
+
 	body, err := yaml.Marshal(doc)
 	if err != nil {
 		return nil, fmt.Errorf("traefikcfg: маршалинг: %w", err)
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "# СГЕНЕРИРОВАНО tfwd %s в %s. Не редактировать: файл перезаписывается.\n", version, now.UTC().Format(time.RFC3339))
-	fmt.Fprintf(&b, "# Туннелей: %d. Управление — через tfw/tfwd, не вручную.\n", len(sorted))
 	b.Write(body)
 	return []byte(b.String()), nil
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Идемпотентная помощь при выкладке tfwd на хост Traefik.
+# Идемпотентная выкладка tfwd на хост Traefik.
 # Запускать НА ХОСТЕ из распакованного релиза/репозитория:
 #   scripts/deploy-host.sh [/srv/traefik]
-# Параметры (домен, имена, владелец) берутся из .env рядом со стеком
-# (/srv/traefik/.env) или из корня репозитория; шаблоны — deploy/templates.
-# Секреты и docker-compose.yml скрипт не трогает — их готовят по runbook.
+# Параметры (домен, имена, владелец) берутся из .env: сначала $DST/.env, затем $SRC/.env
+# (или TFW_ENV_FILE). Шаблоны — deploy/templates, рендер — scripts/render-deploy.sh.
+# Секреты не перезаписываются: существующие файлы остаются как есть.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ DST="${1:-/srv/traefik}"
 ENV_FILE="${TFW_ENV_FILE:-}"
 
 if [ "$(id -u)" != "0" ]; then
-  echo "нужен root (chown dynamic)" >&2
+  echo "нужен root (chown dynamic и секретов)" >&2
   exit 1
 fi
 
@@ -36,6 +36,7 @@ TFW_ENV_FILE="$ENV_FILE" "$SRC/scripts/render-deploy.sh" "$RENDER" >/dev/null
 
 mkdir -p "$DST/dynamic" "$DST/tfwd" "$DST/secrets"
 chmod 700 "$DST/secrets"
+
 install -m 0644 "$RENDER/tunnel-static.yml" "$DST/dynamic/tunnel-static.yml"
 echo "обновлён dynamic/tunnel-static.yml"
 
@@ -45,16 +46,30 @@ if [ ! -f "$DST/dynamic/tunnels.yml" ]; then
   echo "создан пустой dynamic/tunnels.yml"
 fi
 
+# Якорь wildcard-сертификата: дописываем в certs.yml, только если его там ещё нет.
+certs="$DST/dynamic/certs.yml"
+anchor_name="$(grep -m1 -E '^acme-anchor-[a-z0-9-]+:' "$RENDER/certs-anchor.yml" | cut -d: -f1)"
+if [ -f "$certs" ]; then
+  if grep -qE "^[[:space:]]*$anchor_name:" "$certs"; then
+    echo "якорь $anchor_name уже есть в dynamic/certs.yml"
+  else
+    cp -a "$certs" "$certs.bak-$(date +%Y%m%d-%H%M%S)"
+    { echo; sed -e 's/^/    /' "$RENDER/certs-anchor.yml"; } >> "$certs"
+    echo "добавлен якорь $anchor_name в dynamic/certs.yml (бэкап рядом)"
+  fi
+else
+  echo "dynamic/certs.yml не найден — добавьте якорь вручную: $RENDER/certs-anchor.yml" >&2
+fi
+
 if [ ! -f "$DST/tfwd/config.yaml" ]; then
   install -m 0644 "$RENDER/config.yaml" "$DST/tfwd/config.yaml"
-  echo "создан tfwd/config.yaml — проверьте domain/publicHosts"
+  echo "создан tfwd/config.yaml"
 else
   echo "tfwd/config.yaml уже есть — не трогаю"
 fi
 
 if [ ! -f "$DST/secrets/tfwd_tokens" ]; then
   TOKEN="$(openssl rand -hex 32)"
-  # TFW_OWNER задан в .env
   # shellcheck disable=SC1090
   OWNER="$( . "$ENV_FILE"; printf '%s' "${TFW_OWNER:-dev}")"
   umask 077
@@ -69,13 +84,21 @@ if [ ! -f "$DST/secrets/tfwd_ui_users" ]; then
   echo "создан secrets/tfwd_ui_users (admin / $PASS)"
 fi
 
-chown 65532:65532 "$DST/dynamic"
+install -m 0644 "$RENDER/docker-compose.yml" "$DST/tfwd/docker-compose.yml"
+echo "обновлён tfwd/docker-compose.yml"
+
+# tfwd работает non-root (uid 65532): ему нужны чтение секретов и запись tunnels.yml.
+chown 65532:65532 "$DST/secrets/tfwd_tokens" "$DST/secrets/tfwd_ui_users"
+chmod 0400 "$DST/secrets/tfwd_tokens" "$DST/secrets/tfwd_ui_users"
+# Каталог остаётся во владении root: Traefik работает с cap_drop ALL и без
+# CAP_DAC_OVERRIDE не прочитает чужой каталог 0700. Группа 65532 даёт запись tfwd.
+chown root:65532 "$DST/dynamic"
+chmod 2770 "$DST/dynamic"
 
 cat <<EOF
 
-Дальше вручную (см. deploy/runbook.md):
-  * сгенерированные файлы для просмотра: TFW_ENV_FILE=$ENV_FILE scripts/render-deploy.sh
-  * якорь из deploy/rendered/certs-anchor.yml добавить в dynamic/certs.yml
-  * сервис tfwd и секреты из deploy/rendered/compose-fragment.yml — в docker-compose.yml
-  * docker compose up -d tfwd && docker compose logs -f tfwd
+Дальше (см. deploy/runbook.md):
+  cd $DST/tfwd && docker compose up -d && docker compose logs -f tfwd
+  - админ-UI закрыт sec-only-local@file и Basic auth из tfwd_ui_users
+  - токен клиента и пароль админ-UI напечатаны выше (или в $DST/secrets)
 EOF

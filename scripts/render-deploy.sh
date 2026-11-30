@@ -67,7 +67,7 @@ TMPL="$ROOT/deploy/templates"
 subst "$TMPL/tunnel-static.yml.tmpl"   "$OUT_DIR/tunnel-static.yml"
 subst "$TMPL/certs-anchor.yml.tmpl"    "$OUT_DIR/certs-anchor.yml"
 subst "$TMPL/config.yaml.tmpl"         "$OUT_DIR/config.yaml"
-subst "$TMPL/compose-fragment.yml.tmpl" "$OUT_DIR/compose-fragment.yml"
+subst "$TMPL/tfwd-compose.yml.tmpl"     "$OUT_DIR/docker-compose.yml"
 subst "$TMPL/launchd.plist.tmpl"       "$OUT_DIR/$TFW_PLIST_LABEL.plist"
 
 cat <<EOF

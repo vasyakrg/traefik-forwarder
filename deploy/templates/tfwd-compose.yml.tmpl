@@ -1,0 +1,36 @@
+# Отдельный compose-проект tfwd в каталоге <стек Traefik>/tfwd.
+# Шаблон: рендерится scripts/render-deploy.sh из .env.
+# Стек Traefik не трогаем: tfwd подключается к уже существующей внешней сети webproxy,
+# а Traefik читает записанный tunnels.yml через свой file provider.
+# Образ лучше ставить по digest после первого docker pull (см. runbook).
+services:
+  tfwd:
+    image: @@TFW_IMAGE@@:@@TFW_VERSION@@
+    container_name: tfwd
+    restart: unless-stopped
+    command: ["-config", "/etc/tfwd/config.yaml"]
+    environment:
+      TFW_TOKENS_FILE: /run/secrets/tfwd_tokens
+      TFW_UI_USERS_FILE: /run/secrets/tfwd_ui_users
+    volumes:
+      # rw только этот каталог; tfwd пишет исключительно tunnels.yml (проверка в коде).
+      # Traefik монтирует тот же каталог как :ro и читает файл file-провайдером.
+      - ../dynamic:/etc/traefik/dynamic:rw
+      - ./config.yaml:/etc/tfwd/config.yaml:ro
+      - ../secrets/tfwd_tokens:/run/secrets/tfwd_tokens:ro
+      - ../secrets/tfwd_ui_users:/run/secrets/tfwd_ui_users:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [webproxy]
+    healthcheck:
+      test: ["CMD", "/tfwd", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  webproxy:
+    external: true       # сеть, в которой живёт Traefik (172.18.0.0/24)

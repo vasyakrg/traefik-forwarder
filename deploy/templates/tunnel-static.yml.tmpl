@@ -38,6 +38,6 @@ http:
   middlewares:
     tfw-apex-redirect:
       redirectRegex:
-        regex: "^https://@@TFW_DOMAIN_RE@@/?(.*)"
+        regex: '^https://@@TFW_DOMAIN_RE@@/?(.*)'
         replacement: "https://@@TFW_UI_HOST@@/${1}"
         permanent: true

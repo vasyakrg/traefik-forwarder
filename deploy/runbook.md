@@ -12,15 +12,19 @@ set -a; . ./.env; set +a
 Дальше `$TFW_HOST` — SSH-хост, `$TFW_STACK_DIR` — каталог стека Traefik
 (по умолчанию `/srv/traefik`), `$TFW_DOMAIN` — база туннелей.
 
+tfwd ставится **отдельным compose-проектом** в `$TFW_STACK_DIR/tfwd`: стек
+Traefik не редактируется, tfwd подключается к существующей внешней сети
+`webproxy`, а Traefik читает записанный `dynamic/tunnels.yml` своим file-провайдером.
+
 Порядок важен: сертификат должен выпуститься до первого подключения клиента.
 
 ## 0. Предусловия
 
-- DNS `*.$TFW_DOMAIN` и `$TFW_DOMAIN` указывают на публичный IP хоста.
-- Зона `$TFW_DOMAIN` обслуживается DNS-провайдером, у Traefik есть резолвер
-  `$TFW_ACME_RESOLVER` с DNS-01 (иначе wildcard не выпустится).
+- DNS `*.$TFW_DOMAIN` и `$TFW_DOMAIN` указывают на публичный IP хоста
+  (в wildcard-настройке достаточно `*.$TFW_DOMAIN` → `$TFW_DOMAIN`).
+- У Traefik есть резолвер `$TFW_ACME_RESOLVER` с DNS-01: wildcard иначе не выпустится.
 - Образ опубликован: `$TFW_IMAGE:vX.Y.Z` (CI публикует на каждый тег).
-- Доступ по SSH к `$TFW_HOST` и к `$TFW_STACK_DIR` (docker compose, `dynamic/`, секреты).
+- Доступ по SSH к `$TFW_HOST` и root в `$TFW_STACK_DIR`.
 
 ## 1. Бэкап
 
@@ -28,25 +32,40 @@ set -a; . ./.env; set +a
 ssh root@$TFW_HOST "cp -a $TFW_STACK_DIR $TFW_STACK_DIR.bak-\$(date +%F) && ls -d $TFW_STACK_DIR.bak-*"
 ```
 
-## 2. Отрендерить файлы
+## 2. Секреты и параметры стенда
 
-Локально (или на хосте) из корня репозитория:
+`.env` кладётся рядом со стеком (он же используется для рендера):
 
 ```bash
-task render            # → deploy/rendered/{tunnel-static,certs-anchor,config,compose-fragment}.yml
-ls deploy/rendered
+scp .env root@$TFW_HOST:$TFW_STACK_DIR/.env
 ```
 
-Если `.env` лежит прямо в каталоге стека, тот же скрипт возьмёт его:
-`TFW_ENV_FILE=$TFW_STACK_DIR/.env ./scripts/render-deploy.sh`.
+## 3. Раскладка одной командой
 
-## 3. Якорь сертификата
+```bash
+scp -r deploy scripts root@$TFW_HOST:/root/tfw-src/
+ssh root@$TFW_HOST "/root/tfw-src/scripts/deploy-host.sh $TFW_STACK_DIR"
+```
 
-Добавить содержимое `deploy/rendered/certs-anchor.yml` в существующий блок
-`http.routers` файла `dynamic/certs.yml`. Traefik перечитает файл сам
-(file provider, `watch: true`), рестарт не нужен.
+Скрипт идемпотентен и делает:
 
-Проверка через 1–3 минуты (снаружи, без VPN):
+- `dynamic/tunnel-static.yml` — роутеры `tfw-connect`, `tfw-ui` (за `sec-only-local@file`),
+  `tfw-apex` и catch-all для туннелей;
+- добавляет в `dynamic/certs.yml` якорь wildcard-сертификата, если его там ещё нет
+  (рядом остаётся бэкап `certs.yml.bak-*`);
+- создаёт пустой `dynamic/tunnels.yml` (дальше его пишет только tfwd);
+- `tfwd/config.yaml` и `tfwd/docker-compose.yml` из шаблонов;
+- секреты `secrets/tfwd_tokens` и `secrets/tfwd_ui_users` (если их ещё нет) и печатает
+  токен и пароль администратора;
+- права: секреты `0400 65532:65532`, каталог `dynamic` — `65532:65532` (tfwd пишет
+  `tunnels.yml`, Traefik и traefik-manager работают от root и это не задевает).
+
+Проверить, что получилось, можно локально: `task render` → `deploy/rendered/`.
+
+## 4. Сертификат
+
+Якорь уже добавлен на шаге 3, Traefik перечитывает файл сам (file provider,
+`watch: true`), рестарт не нужен. Проверка через 1–3 минуты снаружи:
 
 ```bash
 openssl s_client -connect "$TFW_PUBLIC_IP:443" -servername "connect.$TFW_DOMAIN" </dev/null 2>/dev/null \
@@ -54,70 +73,10 @@ openssl s_client -connect "$TFW_PUBLIC_IP:443" -servername "connect.$TFW_DOMAIN"
 # ожидается DNS:*.$TFW_DOMAIN
 ```
 
-## 4. Статические роутеры, конфиг и секреты
-
-Проще всего — идемпотентным скриптом на хосте (нужен root: он делает `chown`):
+## 5. Запуск
 
 ```bash
-scp .env root@$TFW_HOST:$TFW_STACK_DIR/.env
-scp -r deploy scripts root@$TFW_HOST:/root/tfw-src/
-ssh root@$TFW_HOST "/root/tfw-src/scripts/deploy-host.sh $TFW_STACK_DIR"
-```
-
-Скрипт кладёт `dynamic/tunnel-static.yml`, создаёт пустой `dynamic/tunnels.yml`,
-`tfwd/config.yaml` и секреты `tfwd_tokens`/`tfwd_ui_users` (если их ещё нет),
-делает `chown 65532:65532 dynamic` и печатает токен и пароль администратора.
-
-Вручную то же самое:
-
-```bash
-install -m 0644 deploy/rendered/tunnel-static.yml $TFW_STACK_DIR/dynamic/tunnel-static.yml
-[ -f $TFW_STACK_DIR/dynamic/tunnels.yml ] || printf 'http:\n  routers: {}\n' > $TFW_STACK_DIR/dynamic/tunnels.yml
-install -m 0644 deploy/rendered/config.yaml $TFW_STACK_DIR/tfwd/config.yaml
-
-umask 077
-mkdir -p $TFW_STACK_DIR/secrets
-cat > $TFW_STACK_DIR/secrets/tfwd_tokens <<EOF
-tokens:
-  - owner: $TFW_OWNER
-    token: "\$(openssl rand -hex 32)"
-EOF
-printf '%s' 'admin:<пароль>,<логин>:<пароль>' > $TFW_STACK_DIR/secrets/tfwd_ui_users
-```
-
-В `tfwd_ui_users` одна строка, пары `логин:пароль` через запятую; `:` и `,`
-внутри пароля запрещены.
-
-## 5. Права на dynamic
-
-Non-root контейнер (uid 65532) должен уметь писать `tunnels.yml`:
-
-```bash
-chown 65532:65532 $TFW_STACK_DIR/dynamic
-```
-
-Traefik и traefik-manager работают от root, поэтому смена владельца каталога им не мешает.
-
-## 6. Образ и compose
-
-```bash
-docker pull $TFW_IMAGE:vX.Y.Z
-docker inspect --format '{{index .RepoDigests 0}}' $TFW_IMAGE:vX.Y.Z
-```
-
-Если пакет приватный:
-
-```bash
-docker login ghcr.io -u <github-логин> --password-stdin   # PAT с read:packages
-```
-
-Добавить в `$TFW_STACK_DIR/docker-compose.yml` сервис `tfwd` и оба секрета из
-`deploy/rendered/compose-fragment.yml`, подставив digest.
-
-## 7. Запуск и проверка
-
-```bash
-ssh root@$TFW_HOST "cd $TFW_STACK_DIR && docker compose up -d tfwd && docker compose logs -f tfwd"
+ssh root@$TFW_HOST "cd $TFW_STACK_DIR/tfwd && docker compose up -d && docker compose logs --tail 20 tfwd"
 docker compose exec tfwd /tfwd -healthcheck
 ```
 
@@ -132,10 +91,10 @@ curl -sS -u admin:<пароль> "https://tunnels.$TFW_DOMAIN/api/stats"
 docker compose exec traefik wget -qO- http://127.0.0.1:8081/api/http/routers | grep tfw-tunnel
 ```
 
-## 8. Откат
+## 6. Откат
 
 ```bash
-docker compose stop tfwd
+cd $TFW_STACK_DIR/tfwd && docker compose down
 rm -f $TFW_STACK_DIR/dynamic/tunnel-static.yml $TFW_STACK_DIR/dynamic/tunnels.yml
 # якорь можно оставить: сертификат уже выпущен
 ```
@@ -146,4 +105,4 @@ rm -f $TFW_STACK_DIR/dynamic/tunnel-static.yml $TFW_STACK_DIR/dynamic/tunnels.ym
 - При ошибке записи `tunnels.yml` туннели продолжают работать через catch-all;
   причина видна в `/healthz` и баннером в админ-UI.
 - `dynamic/tunnels.yml` генерируется автоматически — не редактировать.
-- `dynamic/` читает file provider Traefik; имя `tunnels.yml` проверяется кодом tfwd.
+- Имя `tunnels.yml` проверяется кодом tfwd: файл с другим именем не принимается.

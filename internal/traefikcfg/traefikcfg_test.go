@@ -57,8 +57,11 @@ func TestRenderEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "routers: {}") {
-		t.Fatalf("ожидался пустой routers: %s", data)
+	if strings.Contains(string(data), "routers") {
+		t.Fatalf("пустой файл не должен содержать routers (Traefik его отвергает): %s", data)
+	}
+	if !strings.Contains(string(data), "Туннелей: 0") {
+		t.Fatalf("ожидалась шапка с нулём туннелей: %s", data)
 	}
 }
 
@@ -88,8 +91,8 @@ func TestWriterAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "routers: {}") {
-		t.Fatalf("после очистки: %s", data)
+	if strings.Contains(string(data), "routers") {
+		t.Fatalf("после очистки не должно остаться routers: %s", data)
 	}
 	if _, lastErr := w.State(); lastErr != "" {
 		t.Fatalf("lastErr=%q", lastErr)
