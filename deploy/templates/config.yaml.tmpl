@@ -25,7 +25,8 @@ auth:
 
 ui:
   # "u1:p1:totp1,u2:p2:totp2": секрет TOTP печатает "tfwd totp".
-  # В проде — только через TFW_UI_USERS_FILE.
+  # В проде — через TFW_UI_USERS_FILE: админка правит этот файл сама
+  # (добавление учёток, смена пароля, перевыпуск TOTP).
   users: ""
   realm: "tfw admin"
   requireTwoFactor: true    # вход без одноразового кода запрещён

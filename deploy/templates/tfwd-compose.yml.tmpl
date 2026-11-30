@@ -17,8 +17,9 @@ services:
       # Traefik монтирует тот же каталог как :ro и читает файл file-провайдером.
       - ../dynamic:/etc/traefik/dynamic:rw
       - ./config.yaml:/etc/tfwd/config.yaml:ro
-      - ../secrets/tfwd_tokens:/run/secrets/tfwd_tokens:ro
-      - ../secrets/tfwd_ui_users:/run/secrets/tfwd_ui_users:ro
+      # Каталог целиком, а не отдельные файлы: админка правит токены и учётки
+      # атомарной заменой (rename внутри каталога). В secrets/ лежат только они.
+      - ../secrets:/run/secrets:rw
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

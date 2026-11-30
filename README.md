@@ -39,16 +39,23 @@ data-стримы открывает сервер.
 
 ## Быстрый старт (клиент)
 
-Скачать бинарь из [Releases](https://github.com/vasyakrg/traefik-forwarder/releases):
+Homebrew (macOS и Linuxbrew) — формула обновляется вместе с релизом:
 
 ```bash
-gh release download v0.2.0 -R vasyakrg/traefik-forwarder -p 'tfw_0.2.0_darwin_arm64.tar.gz'
-tar -xzf tfw_0.2.0_darwin_arm64.tar.gz
-sudo mv tfw /usr/local/bin/
+brew install vasyakrg/tap/tfw
 
 export TFW_SERVER="https://connect.<ваш-домен>"
 export TFW_TOKEN="<токен>"
 tfw 3000                      # → https://<случайное-имя>.<ваш-домен>
+```
+
+Обновление: `brew upgrade tfw`. Без Homebrew — бинарь из
+[Releases](https://github.com/vasyakrg/traefik-forwarder/releases):
+
+```bash
+gh release download vX.Y.Z -R vasyakrg/traefik-forwarder -p 'tfw_X.Y.Z_darwin_arm64.tar.gz'
+tar -xzf tfw_X.Y.Z_darwin_arm64.tar.gz
+sudo mv tfw /usr/local/bin/
 ```
 
 В терминале откроется TUI: таблица туннелей, живой лог запросов, клавиши `d`/`e`
@@ -138,9 +145,14 @@ tokens:
 admin:<пароль>:<totp-секрет>,<логин>:<пароль>:<totp-секрет>
 ```
 
-Секрет добавляется в 1Password/Google Authenticator один раз: `tfwd totp` печатает
+Секрет добавляется в 1Password/authenticator один раз: `tfwd totp` печатает
 и QR для терминала, и `otpauth://`-ссылку. При `ui.requireTwoFactor: true` (по
 умолчанию) tfwd не стартует, если у пользователя нет секрета.
+
+Оба файла — **рабочие**: админка создаёт и отзывает токены, добавляет учётки,
+меняет пароли и перевыпускает TOTP, записывая изменения атомарной заменой файла.
+Поэтому `secrets/` монтируется в контейнер как каталог `rw`, а сами файлы —
+`0600 65532:65532`. Ручные правки по-прежнему подхватываются по `SIGHUP`.
 
 Env-переопределения `tfwd`: `TFWD_CONFIG` (или `TFW_CONFIG`) — путь к конфигу,
 `TFW_DOMAIN`, `TFW_CONNECT_HOST`, `TFW_UI_HOST`, `TFW_LISTEN`, `TFW_ROUTERS_FILE`,
@@ -150,6 +162,22 @@ Env-переопределения `tfwd`: `TFWD_CONFIG` (или `TFW_CONFIG`) �
 
 Клиент `tfw` ищет конфиг так: `--config` → `TFW_CONFIG` → `~/.tfw/config.yaml`
 (отсутствие файла — нормально: работают значения по умолчанию и env).
+
+## Админка
+
+`https://tunnels.<домен>` — вход по паролю и TOTP. Внутри:
+
+- **Туннели** — таблица с колонкой «Клиент» (владелец токена), URL, состоянием,
+  запросами/ошибками и байтами; отдельная таблица запросов и лента событий.
+- **Клиенты и токены** — создание владельца (случайный токен показывается один раз),
+  смена лимита туннелей, ротация токена и удаление. Ротация и удаление сразу
+  закрывают туннели клиента: старый токен перестаёт работать.
+- **Доступ в админку** — добавление учётки (пароль + сразу выданный TOTP-секрет
+  с QR), смена пароля, перевыпуск TOTP, удаление (сессии удалённого закрываются;
+  последнего пользователя удалить нельзя).
+- Все изменяющие запросы требуют CSRF-токен из `/api/session`;
+  список пользователей, заданный только через `TFW_UI_USERS` без файла,
+  доступен только для чтения.
 
 ## Протокол
 
@@ -176,6 +204,8 @@ Data-стримы открывает сервер (по одному на HTTP-�
   Неудачные попытки входа лимитируются per-IP (`auth.failuresPerMinute`).
 - Форма входа отдаёт CSP, `X-Frame-Options: DENY` и `Referrer-Policy: no-referrer`;
   редирект после входа — только на локальный путь.
+- Правки доступов из админки защищены CSRF-токеном; токены клиентов хранятся
+  только как SHA-256 (показать старый нельзя — только перевыпустить).
 - Токены сравниваются по SHA-256, в логи не попадают; 401 на `/_tunnel` лимитируется per-IP.
 - Basic auth публичного URL туннеля и `--allow-ip` проверяет сам tfwd (constant-time).
 - Контейнер non-root, `read_only`, `cap_drop: ALL`; из записи — только `tunnels.yml`
@@ -191,6 +221,8 @@ task e2e               # локальный сквозной тест без Tra
 task render            # deploy-шаблоны из .env
 task image             # локальный docker build
 task release -- patch  # bump VERSION + commit + tag + push; релиз публикует CI
+                       #   + --watch --tap: дождаться CI и обновить Homebrew-тап
+task tap               # обновить только формулу tfw в тапе
 ```
 
 Кэш Go и `deploy/rendered/` кладутся внутрь репозитория и не коммитятся: в

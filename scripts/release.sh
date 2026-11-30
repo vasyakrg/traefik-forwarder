@@ -11,6 +11,7 @@ cd "$ROOT"
 DRY_RUN=0
 NO_PUSH=0
 WATCH=0
+TAP=0
 BUMP=""
 
 usage() {
@@ -20,6 +21,7 @@ usage: scripts/release.sh <patch|minor|major|X.Y.Z> [--dry-run] [--no-push] [--w
   --dry-run  показать план, ничего не менять
   --no-push  сделать коммит и тег локально, не пушить
   --watch    дождаться workflow и проверить, что релиз опубликован
+  --tap      после релиза обновить формулу в Homebrew-тапе (нужен --watch)
 EOF
   exit 2
 }
@@ -29,6 +31,7 @@ for arg in "$@"; do
     --dry-run) DRY_RUN=1 ;;
     --no-push) NO_PUSH=1 ;;
     --watch)   WATCH=1 ;;
+    --tap)     TAP=1 ;;
     -h|--help) usage ;;
     -*) echo "неизвестный флаг: $arg" >&2; usage ;;
     *) [ -n "$BUMP" ] && { echo "лишний аргумент: $arg" >&2; usage; }; BUMP="$arg" ;;
@@ -122,10 +125,18 @@ repo="$(printf '%s' "$remote_url" | sed -E 's#.*github\.com[:/](.+)$#\1#')"
 repo="${repo%.git}"
 echo "workflow: https://github.com/$repo/actions"
 
+if [ "$TAP" = "1" ] && [ "$WATCH" != "1" ]; then
+  echo "--tap требует --watch: формула собирается из checksums.txt опубликованного релиза" >&2
+  exit 2
+fi
+
 if [ "$WATCH" = "1" ]; then
   sleep 5
   run_id="$(gh run list -R "$repo" --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
   [ -n "$run_id" ] || { echo "workflow release.yml не найден" >&2; exit 1; }
   gh run watch "$run_id" -R "$repo" --exit-status
   gh release view "$tag" -R "$repo"
+  if [ "$TAP" = "1" ]; then
+    "$ROOT/scripts/brew-tap.sh" "${tag#v}"
+  fi
 fi

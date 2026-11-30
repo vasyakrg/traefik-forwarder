@@ -42,3 +42,16 @@ body.auth{display:grid;place-items:center;min-height:100vh;padding:1.5rem}
 .auth-card button{background:#1f6feb;border:1px solid #2a7fff;color:#fff;border-radius:8px;padding:.6rem;font:inherit;font-weight:600;cursor:pointer;margin-top:.2rem}
 .auth-card button:hover{background:#2a7fff}
 .auth-foot{font-size:.75rem;margin:1rem 0 0}
+.owner{color:var(--text);font-weight:500}
+button.small{padding:.2rem .5rem;font-size:.78rem}
+button.danger:hover{border-color:var(--err);color:var(--err)}
+input.narrow{width:6.5rem}
+.actions{display:flex;gap:.35rem;flex-wrap:wrap}
+.chips{display:flex;gap:.3rem;flex-wrap:wrap}
+.secret{margin:.2rem 0 .9rem;padding:.7rem .8rem;border:1px solid #2a4360;border-radius:8px;background:#121a24}
+.secret-title{color:var(--muted);font-size:.8rem;margin-bottom:.45rem}
+.secret-value{display:block;background:#0b0f15;border:1px solid var(--border);border-radius:6px;padding:.45rem .55rem;margin-bottom:.5rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;word-break:break-all}
+.secret-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.4rem}
+.qr{display:block;width:180px;height:180px;image-rendering:pixelated;background:#fff;padding:6px;border-radius:8px;margin:.4rem 0}
+.otpauth{color:var(--link);font-size:.82rem}
+.banner.ok{background:#12301f;border-bottom:1px solid #1e4a3a;color:#8ff0c0}

@@ -16,14 +16,49 @@
   </div>
 </header>
 <div id="banner" class="banner hidden"></div>
+<div id="op-error" class="banner hidden"></div>
 
 <section>
   <h2>Туннели</h2>
   <table id="tunnels">
-    <thead><tr><th>Имя</th><th>Публичный URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">avg/p95, мс</th><th class="num">Байты</th></tr></thead>
+    <thead><tr><th>Имя</th><th>Клиент</th><th>Публичный URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">avg/p95, мс</th><th class="num">Байты</th></tr></thead>
     <tbody></tbody>
   </table>
   <p class="empty" id="no-tunnels">Нет подключённых туннелей.</p>
+</section>
+
+<section>
+  <div class="row">
+    <h2>Клиенты и токены</h2>
+    <div class="controls">
+      <input id="token-owner" placeholder="владелец" autocomplete="off" spellcheck="false">
+      <input id="token-max" type="number" min="0" step="1" placeholder="лимит 0" class="narrow">
+      <button id="token-create">создать токен</button>
+    </div>
+  </div>
+  <div id="token-out" class="secret hidden"></div>
+  <table id="tokens">
+    <thead><tr><th>Клиент</th><th class="num">Лимит</th><th>Активные туннели</th><th>Действия</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty" id="tokens-empty">Токенов нет.</p>
+</section>
+
+<section>
+  <div class="row">
+    <h2>Доступ в админку</h2>
+    <div class="controls">
+      <input id="user-name" placeholder="логин" autocomplete="off" spellcheck="false">
+      <input id="user-pass" type="password" placeholder="пароль" autocomplete="new-password">
+      <button id="user-create">добавить</button>
+    </div>
+  </div>
+  <div id="user-out" class="secret hidden"></div>
+  <table id="users">
+    <thead><tr><th>Логин</th><th>2FA</th><th>Действия</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty hidden" id="users-readonly">Список пользователей задан только через env — правки из панели недоступны.</p>
 </section>
 
 <section>

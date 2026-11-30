@@ -110,4 +110,27 @@ code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: ui.test.local' --data-
 echo "POST ui/login (bad 2FA) -> $code"
 [ "$code" = "401" ] || { echo "FAIL: ожидался 401"; exit 1; }
 
+# CRUD токенов из админки: CSRF обязателен, файл токенов переписывается.
+csrf="$(curl -sS -b "$TMP/cookies" -H 'Host: ui.test.local' http://127.0.0.1:18080/api/session \
+  | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')"
+[ -n "$csrf" ] || { echo "FAIL: нет CSRF-токена"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$TMP/cookies" -H 'Host: ui.test.local' \
+  -H 'Content-Type: application/json' -d '{"owner":"newbie","maxTunnels":1}' \
+  http://127.0.0.1:18080/api/tokens)"
+echo "POST ui/api/tokens (no CSRF) -> $code"
+[ "$code" = "403" ] || { echo "FAIL: ожидался 403"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$TMP/cookies" -H 'Host: ui.test.local' \
+  -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+  -d '{"owner":"newbie","maxTunnels":1}' http://127.0.0.1:18080/api/tokens)"
+echo "POST ui/api/tokens -> $code"
+[ "$code" = "201" ] || { echo "FAIL: ожидался 201"; exit 1; }
+grep -q 'owner: newbie' "$TMP/tokens.yaml" || { echo "FAIL: токен не сохранился"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$TMP/cookies" -H 'Host: ui.test.local' \
+  -H "X-CSRF-Token: $csrf" -X DELETE http://127.0.0.1:18080/api/tokens/newbie)"
+echo "DELETE ui/api/tokens/newbie -> $code"
+[ "$code" = "200" ] || { echo "FAIL: ожидался 200"; exit 1; }
+
 echo "OK"

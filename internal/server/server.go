@@ -18,6 +18,7 @@ import (
 	"github.com/vasyakrg/traefik-forwarder/internal/registry"
 	"github.com/vasyakrg/traefik-forwarder/internal/traefikcfg"
 	"github.com/vasyakrg/traefik-forwarder/internal/ui"
+	"github.com/vasyakrg/traefik-forwarder/internal/uiusers"
 )
 
 // Server — HTTP-сервер tfwd.
@@ -25,6 +26,7 @@ type Server struct {
 	cfg     config.Config
 	logger  *slog.Logger
 	tokens  *auth.Store
+	users   *uiusers.Store
 	reg     *registry.Registry
 	log     *recorder.Log
 	writer  *traefikcfg.Writer
@@ -46,6 +48,7 @@ type Deps struct {
 	Config   config.Config
 	Logger   *slog.Logger
 	Tokens   *auth.Store
+	Users    *uiusers.Store
 	Recorder *recorder.Log
 	Writer   *traefikcfg.Writer
 	Version  string
@@ -53,10 +56,18 @@ type Deps struct {
 
 // New создаёт сервер.
 func New(d Deps) *Server {
+	if d.Users == nil {
+		entries := make([]uiusers.Entry, 0, len(d.Config.Users()))
+		for _, u := range d.Config.Users() {
+			entries = append(entries, uiusers.Entry{Name: u.Name, Password: u.Password, TOTP: u.TOTP})
+		}
+		d.Users = uiusers.New(entries, d.Config.UI.UsersFile)
+	}
 	s := &Server{
 		cfg:     d.Config,
 		logger:  d.Logger,
 		tokens:  d.Tokens,
+		users:   d.Users,
 		log:     d.Recorder,
 		writer:  d.Writer,
 		version: d.Version,
@@ -73,15 +84,31 @@ func New(d Deps) *Server {
 		OnChange:     s.triggerWrite,
 	})
 	s.ui = ui.New(ui.Deps{
-		Config:   d.Config,
-		Registry: s.reg,
-		Log:      s.log,
-		Writer:   d.Writer,
-		Version:  d.Version,
-		Started:  s.started,
-		Dropped:  s.dropped,
+		Config:     d.Config,
+		Registry:   s.reg,
+		Log:        s.log,
+		Writer:     d.Writer,
+		Version:    d.Version,
+		Tokens:     d.Tokens,
+		TokensFile: d.Config.Auth.TokensFile,
+		Users:      d.Users,
+		KickOwner:  s.KickOwner,
+		Started:    s.started,
+		Dropped:    s.dropped,
 	})
 	return s
+}
+
+// KickOwner отзывает доступ владельца: его туннели закрываются и исчезают
+// из tunnels.yml немедленно (удаление или ротация токена).
+func (s *Server) KickOwner(owner string) []string {
+	names := s.reg.KickOwner(owner)
+	for _, name := range names {
+		s.proxies.Delete(name)
+		s.log.DropTunnel(name)
+		s.log.AddEvent(recorder.Event{Kind: "access_revoked", Tunnel: name, Owner: owner, Message: "токен отозван"})
+	}
+	return names
 }
 
 // Registry — реестр (для тестов).

@@ -35,7 +35,9 @@ trap 'rm -rf "$RENDER"' EXIT
 TFW_ENV_FILE="$ENV_FILE" "$SRC/scripts/render-deploy.sh" "$RENDER" >/dev/null
 
 mkdir -p "$DST/dynamic" "$DST/tfwd" "$DST/secrets"
-chmod 700 "$DST/secrets"
+# Группа 65532: tfwd создаёт временные файлы при атомарной замене токенов/учёток.
+chown root:65532 "$DST/secrets"
+chmod 2770 "$DST/secrets"
 
 # gen_totp_secret — 20 случайных байт в base32 без padding (RFC 4648).
 gen_totp_secret() {
@@ -118,7 +120,8 @@ echo "обновлён tfwd/docker-compose.yml"
 
 # tfwd работает non-root (uid 65532): ему нужны чтение секретов и запись tunnels.yml.
 chown 65532:65532 "$DST/secrets/tfwd_tokens" "$DST/secrets/tfwd_ui_users"
-chmod 0400 "$DST/secrets/tfwd_tokens" "$DST/secrets/tfwd_ui_users"
+# 0600: админка правит оба файла (создание/ротация токенов, учётки и 2FA).
+chmod 0600 "$DST/secrets/tfwd_tokens" "$DST/secrets/tfwd_ui_users"
 # Каталог остаётся во владении root: Traefik работает с cap_drop ALL и без
 # CAP_DAC_OVERRIDE не прочитает чужой каталог 0700. Группа 65532 даёт запись tfwd.
 chown root:65532 "$DST/dynamic"

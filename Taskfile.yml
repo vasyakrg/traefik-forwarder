@@ -100,3 +100,8 @@ tasks:
     desc: 'bump + commit + tag + push: task release -- patch|minor|major|X.Y.Z'
     cmds:
       - ./scripts/release.sh {{.CLI_ARGS}}
+
+  tap:
+    desc: 'обновить формулу tfw в Homebrew-тапе: task tap [-- X.Y.Z]'
+    cmds:
+      - ./scripts/brew-tap.sh {{.CLI_ARGS}}

@@ -24,6 +24,7 @@ import (
 	"github.com/vasyakrg/traefik-forwarder/internal/server"
 	"github.com/vasyakrg/traefik-forwarder/internal/totp"
 	"github.com/vasyakrg/traefik-forwarder/internal/traefikcfg"
+	"github.com/vasyakrg/traefik-forwarder/internal/uiusers"
 )
 
 func main() { os.Exit(run()) }
@@ -86,9 +87,16 @@ func run() int {
 		return 2
 	}
 
+	userEntries := make([]uiusers.Entry, 0, len(cfg.Users()))
+	for _, u := range cfg.Users() {
+		userEntries = append(userEntries, uiusers.Entry{Name: u.Name, Password: u.Password, TOTP: u.TOTP})
+	}
+	users := uiusers.New(userEntries, cfg.UI.UsersFile)
+
 	rec := recorder.New(cfg.Limits.RequestLogPerTunnel, cfg.Limits.RequestLogGlobal, cfg.Limits.EventsLog)
 	srv := server.New(server.Deps{
-		Config: cfg, Logger: logger, Tokens: tokens, Recorder: rec, Writer: writer, Version: buildinfo.Version,
+		Config: cfg, Logger: logger, Tokens: tokens, Users: users,
+		Recorder: rec, Writer: writer, Version: buildinfo.Version,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -103,16 +111,8 @@ func run() int {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				reloaded, err := auth.Load(cfg.Auth.TokensFile)
-				if err != nil {
-					logger.Error("перезагрузка токенов", "error", err)
-					continue
-				}
-				if err := tokens.Replace(reloaded); err != nil {
-					logger.Error("перезагрузка токенов", "error", err)
-					continue
-				}
-				logger.Info("токены перезагружены", "owners", len(reloaded))
+				reloadTokens(logger, cfg, tokens)
+				reloadUsers(logger, cfg, users)
 			}
 		}
 	}()
@@ -229,4 +229,41 @@ func printQR(uri string) error {
 	}
 	fmt.Print(buf.String())
 	return nil
+}
+func reloadTokens(logger *slog.Logger, cfg config.Config, tokens *auth.Store) {
+	reloaded, err := auth.Load(cfg.Auth.TokensFile)
+	if err != nil {
+		logger.Error("перезагрузка токенов", "error", err)
+		return
+	}
+	if err := tokens.Replace(reloaded); err != nil {
+		logger.Error("перезагрузка токенов", "error", err)
+		return
+	}
+	logger.Info("токены перезагружены", "owners", len(reloaded))
+}
+
+func reloadUsers(logger *slog.Logger, cfg config.Config, users *uiusers.Store) {
+	if cfg.UI.UsersFile == "" {
+		return
+	}
+	raw, err := os.ReadFile(cfg.UI.UsersFile)
+	if err != nil {
+		logger.Error("перезагрузка учёток", "error", err)
+		return
+	}
+	parsed, err := config.ParseUsers(string(raw))
+	if err != nil {
+		logger.Error("перезагрузка учёток", "error", err)
+		return
+	}
+	entries := make([]uiusers.Entry, 0, len(parsed))
+	for _, u := range parsed {
+		entries = append(entries, uiusers.Entry{Name: u.Name, Password: u.Password, TOTP: u.TOTP})
+	}
+	if err := users.Replace(entries); err != nil {
+		logger.Error("перезагрузка учёток", "error", err)
+		return
+	}
+	logger.Info("учётки перезагружены", "users", len(entries))
 }

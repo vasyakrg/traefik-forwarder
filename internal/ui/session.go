@@ -10,6 +10,7 @@ import (
 // sessionEntry — одна авторизованная сессия админ-UI.
 type sessionEntry struct {
 	user    string
+	csrf    string
 	expires time.Time
 }
 
@@ -31,14 +32,17 @@ func newSessionStore(ttl time.Duration, max int) *sessionStore {
 	return &sessionStore{m: make(map[string]sessionEntry, 16), ttl: ttl, max: max}
 }
 
-// create выдаёт новый идентификатор сессии; 32 байта из crypto/rand.
-func (s *sessionStore) create(user string, now time.Time) (string, time.Time, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", time.Time{}, err
+// create выдаёт идентификатор сессии и CSRF-токен (по 32 случайных байта).
+func (s *sessionStore) create(user string, now time.Time) (string, sessionEntry, error) {
+	id, err := randomToken()
+	if err != nil {
+		return "", sessionEntry{}, err
 	}
-	id := base64.RawURLEncoding.EncodeToString(buf)
-	exp := now.Add(s.ttl)
+	csrf, err := randomToken()
+	if err != nil {
+		return "", sessionEntry{}, err
+	}
+	entry := sessionEntry{user: user, csrf: csrf, expires: now.Add(s.ttl)}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -54,8 +58,8 @@ func (s *sessionStore) create(user string, now time.Time) (string, time.Time, er
 		}
 		delete(s.m, oldest)
 	}
-	s.m[id] = sessionEntry{user: user, expires: exp}
-	return id, exp, nil
+	s.m[id] = entry
+	return id, entry, nil
 }
 
 func (s *sessionStore) lookup(id string, now time.Time) (sessionEntry, bool) {
@@ -84,6 +88,20 @@ func (s *sessionStore) drop(id string) {
 	s.mu.Unlock()
 }
 
+// dropUser закрывает все сессии пользователя (удаление учётки).
+func (s *sessionStore) dropUser(name string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, e := range s.m {
+		if e.user == name {
+			delete(s.m, id)
+			n++
+		}
+	}
+	return n
+}
+
 func (s *sessionStore) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -96,6 +114,14 @@ func (s *sessionStore) purgeLocked(now time.Time) {
 			delete(s.m, k)
 		}
 	}
+}
+
+func randomToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 // loginLimiter — per-IP лимит неудачных попыток входа, чтобы нельзя было

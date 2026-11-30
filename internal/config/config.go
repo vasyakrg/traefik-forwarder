@@ -65,6 +65,7 @@ type Auth struct {
 // Пользователи берутся из TFW_UI_USERS(_FILE) или ui.users.
 type UI struct {
 	Users            string        `yaml:"users"`
+	UsersFile        string        `yaml:"usersFile"`
 	Realm            string        `yaml:"realm"`
 	RequireTwoFactor bool          `yaml:"requireTwoFactor"`
 	SessionTTL       time.Duration `yaml:"sessionTtl"`
@@ -186,6 +187,10 @@ func applyEnv(c *Config, getenv func(string) string, readFile func(string) ([]by
 	if err := mergeSecret("TFW_UI_USERS", &c.UI.Users, getenv, readFile); err != nil {
 		errs = append(errs, err)
 	}
+	if v := getenv("TFW_UI_USERS_FILE"); v != "" {
+		// Путь нужен админ-UI, чтобы сохранять правки учёток.
+		c.UI.UsersFile = strings.TrimSpace(v)
+	}
 	str("TFW_LOG_LEVEL", &c.LogLevel)
 	str("TFW_LOG_FORMAT", &c.LogFormat)
 	return errors.Join(errs...)
@@ -219,6 +224,7 @@ func (c *Config) Normalize() error {
 	c.Listen = strings.TrimSpace(c.Listen)
 	c.Routers.File = strings.TrimSpace(c.Routers.File)
 	c.Auth.TokensFile = strings.TrimSpace(c.Auth.TokensFile)
+	c.UI.UsersFile = strings.TrimSpace(c.UI.UsersFile)
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))
 	c.LogFormat = strings.ToLower(strings.TrimSpace(c.LogFormat))
 	if c.UI.Realm == "" {

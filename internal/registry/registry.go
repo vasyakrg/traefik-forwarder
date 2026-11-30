@@ -239,6 +239,33 @@ func (r *Registry) Release(name, sessionID string) {
 	r.changed()
 }
 
+// KickOwner отзывает все туннели владельца (удалённый/ротированный токен):
+// записи удаляются без grace, соединения закрываются.
+func (r *Registry) KickOwner(owner string) []string {
+	var names []string
+	var openers []Opener
+	r.mu.Lock()
+	for name, e := range r.byName {
+		if e.t.Owner != owner {
+			continue
+		}
+		names = append(names, name)
+		if e.t.Opener != nil {
+			openers = append(openers, e.t.Opener)
+		}
+		delete(r.byName, name)
+	}
+	r.mu.Unlock()
+	for _, o := range openers {
+		_ = o.Close()
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		r.changed()
+	}
+	return names
+}
+
 // Expire удаляет имена с истёкшим grace и возвращает их.
 func (r *Registry) Expire() []string {
 	now := r.cfg.Now()
