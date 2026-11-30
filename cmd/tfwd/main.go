@@ -29,7 +29,7 @@ func run() int {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("tfwd %s (commit %s, %s)\\n", buildinfo.Version, buildinfo.Commit, buildinfo.Date)
+		fmt.Printf("tfwd %s (commit %s, %s)\n", buildinfo.Version, buildinfo.Commit, buildinfo.Date)
 		return 0
 	}
 
