@@ -123,7 +123,10 @@ Windows: в релизе лежит `tfw_X.Y.Z_windows_amd64.zip` (внутри 
 распакуйте и добавьте каталог в `Path`. Конфиг — `%USERPROFILE%\.tfw\config.yaml`,
 состояние и лог демона — `%LOCALAPPDATA%\tfw`, переопределяется `TFW_STATE_DIR`.
 `tfw stop` там завершает процесс через `TerminateProcess`, автозапуск — Планировщик
-заданий. Кросс-сборка: `task build:all` (linux/darwin/windows) и `GOOS=windows`
+заданий. Готовые команды (PowerShell и cmd) для установки и создания конфига
+с сервером и токеном — в README, раздел «Windows»; токен кладём в файл, а не
+во флаг `--token` (командная строка Windows остаётся в истории).
+Кросс-сборка: `task build:all` (linux/darwin/windows) и `GOOS=windows`
 проверяется в CI, но вживую на Windows клиент пока не прогоняли.
 
 ---

@@ -78,17 +78,61 @@ sudo mv tfw /usr/local/bin/
 из [Releases](https://github.com/vasyakrg/traefik-forwarder/releases), внутри —
 `tfw.exe`. Сервер `tfwd` остаётся linux-контейнером, менять его не нужно.
 
+Всё остальное делается из PowerShell (в Windows 10/11 он есть из коробки).
+
 ```powershell
+# 1. распаковать архив и добавить каталог в Path текущего окна
 Expand-Archive tfw_X.Y.Z_windows_amd64.zip -DestinationPath $env:USERPROFILE\bin
 $env:Path += ";$env:USERPROFILE\bin"
 tfw --version
+
+# 2. конфиг с адресом сервера и токеном (токен выдаёт админка или secrets/tfwd_tokens)
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.tfw" | Out-Null
+@"
+server: https://connect.<ваш-домен>
+token: "<токен>"
+ui: { listen: "127.0.0.1:4040" }
+tunnels:
+  - { name: app, local: "http://localhost:3000" }
+"@ | Set-Content -Encoding utf8 "$env:USERPROFILE\.tfw\config.yaml"
+
+# 3. поднять туннели из конфига — TUI в терминале или демон в фоне
+tfw
+tfw daemon --detach
+```
+
+Что куда: конфиг — `%USERPROFILE%\.tfw\config.yaml`, состояние демона и его лог —
+`%LOCALAPPDATA%\tfw` (`TFW_STATE_DIR` переопределяет). `tfw daemon --detach` запускает
+процесс без окна консоли, `tfw status` / `tfw stop` работают как обычно; для автозапуска —
+Планировщик заданий (аналог systemd/launchd).
+
+Чтобы `tfw` находился в новых окнах, а не только в текущем:
+
+```powershell
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:USERPROFILE\bin", "User")
+```
+
+Если консоль — `cmd.exe`, конфиг проще создать блокнотом:
+
+```bat
+mkdir "%USERPROFILE%\.tfw" 2>nul
+notepad "%USERPROFILE%\.tfw\config.yaml"
+```
+
+и вставить туда тот же YAML.
+
+Совсем без конфига — адрес и токен на один запуск задаются переменными окружения:
+
+```powershell
+$env:TFW_SERVER = "https://connect.<ваш-домен>"
+$env:TFW_TOKEN  = "<токен>"
 tfw 3000
 ```
 
-Пути: конфиг — `%USERPROFILE%\.tfw\config.yaml`, состояние демона и его лог —
-`%LOCALAPPDATA%\tfw`. `tfw daemon --detach` запускает процесс без окна консоли,
-`tfw status` / `tfw stop` работают как обычно; для автозапуска — Планировщик
-заданий (аналог systemd/launchd). `TFW_STATE_DIR` переопределяет путь состояния.
+> Токен — секрет: он лежит в `%USERPROFILE%\.tfw\config.yaml` и не должен попадать
+> в репозитории и общие каталоги. Всё, что набрано в командной строке PowerShell,
+> остаётся в истории, поэтому токен надёжнее записать в файл (шаг 2), а не
+> передавать флагом `--token`.
 
 ### Несколько туннелей
 
