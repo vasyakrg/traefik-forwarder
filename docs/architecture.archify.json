@@ -2,51 +2,22 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "traefik-forwarder: путь запроса к локальному порту",
+    "title": "traefik-forwarder: разработчик открывает туннель, пользователи приходят на Traefik",
     "output": "docs/architecture.html",
     "quality_profile": "showcase"
   },
   "components": [
     {
-      "id": "users",
+      "id": "dev",
       "type": "external",
-      "label": "Пользователь",
-      "sublabel": "браузер / API-клиент",
+      "label": "Разработчик",
+      "sublabel": "ноутбук, терминал",
       "pos": [
         40,
-        300
+        110
       ],
       "size": [
-        130,
-        64
-      ]
-    },
-    {
-      "id": "traefik",
-      "type": "cloud",
-      "label": "Traefik",
-      "sublabel": ":443, wildcard TLS",
-      "pos": [
-        250,
-        300
-      ],
-      "size": [
-        140,
-        64
-      ],
-      "tag": "Host-маршрутизация"
-    },
-    {
-      "id": "tfwd",
-      "type": "backend",
-      "label": "tfwd",
-      "sublabel": "контейнер :8080",
-      "pos": [
-        470,
-        300
-      ],
-      "size": [
-        130,
+        150,
         64
       ]
     },
@@ -54,13 +25,13 @@
       "id": "tfw",
       "type": "backend",
       "label": "tfw",
-      "sublabel": "клиент на ноутбуке",
+      "sublabel": "клиент туннеля",
       "pos": [
-        680,
-        300
+        40,
+        320
       ],
       "size": [
-        130,
+        150,
         64
       ]
     },
@@ -70,8 +41,22 @@
       "label": "Локальный сервис",
       "sublabel": "localhost:3000",
       "pos": [
-        890,
-        300
+        40,
+        530
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "tfwd",
+      "type": "backend",
+      "label": "tfwd",
+      "sublabel": "сервер :8080",
+      "pos": [
+        470,
+        320
       ],
       "size": [
         150,
@@ -84,11 +69,40 @@
       "label": "tunnels.yml",
       "sublabel": "динамические роутеры",
       "pos": [
-        250,
-        150
+        470,
+        110
       ],
       "size": [
-        160,
+        170,
+        64
+      ]
+    },
+    {
+      "id": "traefik",
+      "type": "cloud",
+      "label": "Traefik",
+      "sublabel": ":443, wildcard TLS",
+      "pos": [
+        780,
+        320
+      ],
+      "size": [
+        150,
+        64
+      ],
+      "tag": "Host-маршрутизация"
+    },
+    {
+      "id": "users",
+      "type": "external",
+      "label": "Пользователи",
+      "sublabel": "браузер / API-клиент",
+      "pos": [
+        1040,
+        320
+      ],
+      "size": [
+        150,
         64
       ]
     }
@@ -96,91 +110,112 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "Хост с Traefik (Docker)",
+      "label": "Ноутбук разработчика",
       "wraps": [
-        "traefik",
-        "tfwd",
-        "routers"
+        "dev",
+        "tfw",
+        "app"
       ]
     },
     {
       "kind": "region",
-      "label": "Ноутбук разработчика",
+      "label": "Хост с Traefik (Docker)",
       "wraps": [
-        "tfw",
-        "app"
+        "tfwd",
+        "routers",
+        "traefik"
       ]
     }
   ],
   "connections": [
     {
-      "id": "users-traefik",
-      "from": "users",
-      "to": "traefik",
-      "label": "HTTPS",
-      "variant": "emphasis"
-    },
-    {
-      "id": "traefik-tfwd",
-      "from": "traefik",
-      "to": "tfwd",
-      "label": "HTTP по Host"
-    },
-    {
-      "id": "tfwd-tfw",
-      "from": "tfwd",
+      "id": "dev-tfw",
+      "from": "dev",
       "to": "tfw",
-      "label": "yamux в WSS",
-      "variant": "emphasis"
+      "label": "запускает туннель",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "tfw-tfwd",
+      "from": "tfw",
+      "to": "tfwd",
+      "label": "WSS + yamux: запросы и ответы",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
     },
     {
       "id": "tfw-app",
       "from": "tfw",
       "to": "app",
-      "label": "TCP/TLS"
+      "label": "TCP/TLS",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
     },
     {
-      "id": "tfwd-write",
+      "id": "tfwd-routers",
       "from": "tfwd",
       "to": "routers",
-      "label": "пишет роутеры",
+      "label": "регистрирует роутер",
       "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "routers-traefik",
+      "from": "routers",
+      "to": "traefik",
+      "label": "читает (file provider)",
+      "fromSide": "right",
+      "toSide": "top"
+    },
+    {
+      "id": "users-traefik",
+      "from": "users",
+      "to": "traefik",
+      "label": "HTTPS",
+      "variant": "emphasis",
+      "fromSide": "left",
       "toSide": "right"
     },
     {
-      "id": "traefik-read",
+      "id": "traefik-tfwd",
       "from": "traefik",
-      "to": "routers",
-      "label": "читает (file provider)",
-      "fromSide": "top",
-      "toSide": "bottom"
+      "to": "tfwd",
+      "label": "HTTP по Host",
+      "fromSide": "left",
+      "toSide": "right"
     }
   ],
   "cards": [
     {
       "dot": "cyan",
-      "title": "Вход",
+      "title": "Инициатор — разработчик",
       "items": [
-        "Traefik терминирует TLS для wildcard-домена",
-        "Запрос уходит в tfwd по заголовку Host"
+        "tfw сам открывает исходящее WSS-соединение к tfwd",
+        "Входящие порты и NAT на ноутбуке не нужны",
+        "tfwd проверяет токен и держит реестр туннелей"
       ]
     },
     {
       "dot": "emerald",
-      "title": "Сервер",
+      "title": "Сервер на хосте",
       "items": [
-        "tfwd проверяет токен и держит реестр туннелей",
         "На каждый туннель — роутер в tunnels.yml",
-        "Прокси умеет SSE и WebSocket"
+        "Traefik читает файл и терминирует wildcard TLS",
+        "Запрос возвращается по тому же yamux-стриму"
       ]
     },
     {
       "dot": "amber",
-      "title": "Клиент",
+      "title": "Потребители",
       "items": [
-        "tfw держит WSS+yamux к серверу",
-        "Перекладывает байты в локальный порт",
-        "UI на 127.0.0.1:4040, режим демона"
+        "Заходят на https://<имя>.<домен> как на обычный сайт",
+        "Basic auth и allow-ip проверяет tfwd",
+        "Работают SSE и WebSocket"
       ]
     }
   ]
