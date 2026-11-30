@@ -99,6 +99,12 @@ func newHarness(t *testing.T, grace time.Duration) *harness {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	srv.Start(ctx)
+	// Ждём служебные циклы до удаления t.TempDir(): иначе отложенная запись
+	// tunnels.yml успевает создать файл посреди RemoveAll.
+	t.Cleanup(func() {
+		cancel()
+		srv.Wait()
+	})
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 

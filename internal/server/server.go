@@ -37,6 +37,8 @@ type Server struct {
 	writeCh  chan struct{}
 	proxies  sync.Map // name -> http.Handler
 	sessions sync.Map // sessionID -> interface{ Close() error }
+
+	loops sync.WaitGroup // служебные циклы: нужны Wait(), чтобы дождаться записи
 }
 
 // Deps — зависимости сервера.
@@ -87,9 +89,20 @@ func (s *Server) Registry() *registry.Registry { return s.reg }
 
 // Start запускает служебные циклы без HTTP-сервера (используется Run и тестами).
 func (s *Server) Start(ctx context.Context) {
-	go s.writerLoop(ctx)
-	go s.expireLoop(ctx)
+	s.loops.Add(2)
+	go func() {
+		defer s.loops.Done()
+		s.writerLoop(ctx)
+	}()
+	go func() {
+		defer s.loops.Done()
+		s.expireLoop(ctx)
+	}()
 }
+
+// Wait ждёт завершения служебных циклов после отмены ctx. Нужен, чтобы
+// отложенная запись tunnels.yml не пересекалась с удалением каталога в тестах.
+func (s *Server) Wait() { s.loops.Wait() }
 
 // Run запускает сервер и служебные циклы; завершается по ctx.
 func (s *Server) Run(ctx context.Context) error {
