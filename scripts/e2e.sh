@@ -39,7 +39,7 @@ publicHosts: { connect: connect.test.local, ui: ui.test.local }
 listen: "127.0.0.1:18080"
 routers: { file: "$TMP/tunnels.yml", debounce: 10ms }
 auth: { tokensFile: "$TMP/tokens.yaml" }
-ui: { users: "e2e:secret" }
+ui: { users: "e2e:secret:GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }
 logLevel: debug
 logFormat: text
 EOF
@@ -89,12 +89,25 @@ code="$(http_code nope.test.local /)"
 echo "GET nope.test.local -> $code"
 [ "$code" = "404" ] || { echo "FAIL: ожидался 404"; exit 1; }
 
-code="$(curl -sS -o /dev/null -w '%{http_code}' -u e2e:secret -H 'Host: ui.test.local' http://127.0.0.1:18080/api/tunnels)"
-echo "GET ui/api/tunnels -> $code"
-[ "$code" = "200" ] || { echo "FAIL: ожидался 200"; exit 1; }
-
 code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: ui.test.local' http://127.0.0.1:18080/api/tunnels)"
 echo "GET ui/api/tunnels (no auth) -> $code"
+[ "$code" = "401" ] || { echo "FAIL: ожидался 401"; exit 1; }
+
+# Форма входа + TOTP: код считает сам tfwd, cookie сохраняем в файл.
+totp_code="$("$TMP/tfwd" totp -secret "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" -no-qr | sed -n 's/^код сейчас: *\([0-9]*\).*/\1/p')"
+[ -n "$totp_code" ] || { echo "FAIL: не удалось посчитать код TOTP"; exit 1; }
+login_code="$(curl -sS -o /dev/null -w '%{http_code}' -c "$TMP/cookies" -H 'Host: ui.test.local' \
+  --data-urlencode "user=e2e" --data-urlencode "pass=secret" --data-urlencode "code=$totp_code" \
+  http://127.0.0.1:18080/login)"
+echo "POST ui/login (2FA) -> $login_code"
+[ "$login_code" = "303" ] || { echo "FAIL: ожидался редирект 303"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$TMP/cookies" -H 'Host: ui.test.local' http://127.0.0.1:18080/api/tunnels)"
+echo "GET ui/api/tunnels (session) -> $code"
+[ "$code" = "200" ] || { echo "FAIL: ожидался 200"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: ui.test.local' --data-urlencode "user=e2e" --data-urlencode "pass=secret" --data-urlencode "code=000000" http://127.0.0.1:18080/login)"
+echo "POST ui/login (bad 2FA) -> $code"
 [ "$code" = "401" ] || { echo "FAIL: ожидался 401"; exit 1; }
 
 echo "OK"

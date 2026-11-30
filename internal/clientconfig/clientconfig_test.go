@@ -59,3 +59,46 @@ func TestValidateErrors(t *testing.T) {
 		t.Fatal("ожидалась ошибка для некорректного туннеля")
 	}
 }
+func TestDefaultAndResolvePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	def := filepath.Join(home, ".tfw", "config.yaml")
+
+	if got := DefaultPath(); got != def {
+		t.Fatalf("DefaultPath=%q, ожидался %q", got, def)
+	}
+	if got := ResolvePath("", func(string) string { return "" }); got != def {
+		t.Fatalf("без флага и env: %q", got)
+	}
+	env := func(k string) string {
+		if k == "TFW_CONFIG" {
+			return " /etc/tfw/client.yaml "
+		}
+		return ""
+	}
+	if got := ResolvePath("", env); got != "/etc/tfw/client.yaml" {
+		t.Fatalf("TFW_CONFIG: %q", got)
+	}
+	if got := ResolvePath("/tmp/flag.yaml", env); got != "/tmp/flag.yaml" {
+		t.Fatalf("флаг должен победить env: %q", got)
+	}
+}
+
+func TestLoadMissingDefaultIsOK(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	env := map[string]string{
+		"TFW_SERVER": "https://connect.example.com",
+		"TFW_TOKEN":  "0123456789abcdef0123456789abcdef",
+	}
+	cfg, err := Load(DefaultPath(), func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("отсутствие конфига по умолчанию не должно быть ошибкой: %v", err)
+	}
+	if cfg.UI.Listen != Default().UI.Listen {
+		t.Fatalf("значения по умолчанию потерялись: %+v", cfg)
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "nope.yaml"), func(string) string { return "" }); err == nil {
+		t.Fatal("явно указанный несуществующий файл должен быть ошибкой")
+	}
+}

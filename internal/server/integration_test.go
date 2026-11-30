@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,10 +25,14 @@ import (
 	"github.com/vasyakrg/traefik-forwarder/internal/config"
 	"github.com/vasyakrg/traefik-forwarder/internal/recorder"
 	"github.com/vasyakrg/traefik-forwarder/internal/server"
+	"github.com/vasyakrg/traefik-forwarder/internal/totp"
 	"github.com/vasyakrg/traefik-forwarder/internal/traefikcfg"
 )
 
-const testToken = "0123456789abcdef0123456789abcdef"
+const (
+	testToken     = "0123456789abcdef0123456789abcdef"
+	e2eTOTPSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+)
 
 type harness struct {
 	srv      *server.Server
@@ -79,7 +85,7 @@ func newHarness(t *testing.T, grace time.Duration) *harness {
 	cfg.Routers.Debounce = 10 * time.Millisecond
 	cfg.Registry.ReleaseGrace = grace
 	cfg.Auth.TokensFile = filepath.Join(dir, "tokens.yaml")
-	cfg.UI.Users = "e2e:secret"
+	cfg.UI.Users = "e2e:secret:GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("config: %v", err)
 	}
@@ -193,19 +199,41 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("unknown host: %d", resp.StatusCode)
 	}
 
-	// админ-UI
+	// админ-UI: форма входа с TOTP и cookie-сессия.
+	uiClient := &http.Client{
+		Transport:     h.hc.Transport,
+		Jar:           newJar(t),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
 	req, _ := http.NewRequest("GET", "http://ui.test.local/api/tunnels", nil)
-	resp, err = h.hc.Do(req)
+	resp, err = uiClient.Do(req)
 	if err != nil {
 		t.Fatalf("ui: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 401 {
-		t.Fatalf("ui без пароля: %d", resp.StatusCode)
+		t.Fatalf("ui без сессии: %d", resp.StatusCode)
 	}
+
+	code, err := totp.Code(e2eTOTPSecret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"user": {"e2e"}, "pass": {"secret"}, "code": {code}}
+	req, _ = http.NewRequest("POST", "http://ui.test.local/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err = uiClient.Do(req)
+	if err != nil {
+		t.Fatalf("ui login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ui login: %d", resp.StatusCode)
+	}
+
 	req, _ = http.NewRequest("GET", "http://ui.test.local/api/tunnels", nil)
-	req.SetBasicAuth("e2e", "secret")
-	resp, err = h.hc.Do(req)
+	resp, err = uiClient.Do(req)
 	if err != nil {
 		t.Fatalf("ui auth: %v", err)
 	}
@@ -222,6 +250,15 @@ func TestEndToEnd(t *testing.T) {
 	if resp.StatusCode != 200 || len(payload.Tunnels) != 1 || payload.Tunnels[0].URL != "https://demo.test.local" {
 		t.Fatalf("ui: code=%d payload=%+v", resp.StatusCode, payload)
 	}
+}
+
+func newJar(t *testing.T) http.CookieJar {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jar
 }
 
 func TestWebSocketThroughTunnel(t *testing.T) {

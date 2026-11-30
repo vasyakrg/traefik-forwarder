@@ -27,6 +27,24 @@
   };
   const pill = (cls, text) => el("span", "pill " + cls, text);
 
+  // Единая точка запросов: истёкшая сессия уводит на форму входа.
+  async function api(url) {
+    const r = await fetch(url, { cache: "no-store" });
+    if (r.status === 401) {
+      const next = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.href = "/login?next=" + next;
+      throw new Error("требуется вход");
+    }
+    return r;
+  }
+
+  async function loadSession() {
+    const r = await api("/api/session");
+    if (!r.ok) return;
+    const s = await r.json();
+    $("who").textContent = s.user;
+  }
+
   function statusClass(code) {
     if (code >= 500) return "status-5";
     if (code >= 400) return "status-4";
@@ -35,7 +53,7 @@
   }
 
   async function loadStats() {
-    const r = await fetch("/api/stats", { cache: "no-store" });
+    const r = await api("/api/stats");
     if (!r.ok) throw new Error("stats " + r.status);
     const s = await r.json();
     $("version").textContent = "v" + s.version;
@@ -65,7 +83,7 @@
   }
 
   async function loadTunnels() {
-    const r = await fetch("/api/tunnels", { cache: "no-store" });
+    const r = await api("/api/tunnels");
     if (!r.ok) throw new Error("tunnels " + r.status);
     const data = await r.json();
     const tbody = document.querySelector("#tunnels tbody");
@@ -115,7 +133,7 @@
     if (!$("live").checked) return;
     const tunnel = $("filter").value;
     const url = "/api/requests?since=" + sinceRequests + "&limit=200" + (tunnel ? "&tunnel=" + encodeURIComponent(tunnel) : "");
-    const r = await fetch(url, { cache: "no-store" });
+    const r = await api(url);
     if (!r.ok) return;
     const data = await r.json();
     sinceRequests = data.next;
@@ -139,7 +157,7 @@
   }
 
   async function loadEvents() {
-    const r = await fetch("/api/events?since=" + sinceEvents + "&limit=100", { cache: "no-store" });
+    const r = await api("/api/events?since=" + sinceEvents + "&limit=100");
     if (!r.ok) return;
     const data = await r.json();
     sinceEvents = data.next;
@@ -175,6 +193,7 @@
     }
   }
 
+  loadSession();
   tick();
   setInterval(tick, 2000);
 })();

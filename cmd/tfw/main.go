@@ -57,7 +57,7 @@ tfw — туннели через Traefik.
   tfw 3000                                  один туннель, случайное имя
   tfw --local http://localhost:3000 --name demo
   tfw --tunnel app=http://localhost:3000 --tunnel api=http://localhost:8080
-  tfw --config ~/.config/tfw/config.yaml
+  tfw --config ~/.tfw/config.yaml          явный путь (иначе TFW_CONFIG, потом ~/.tfw/config.yaml)
   tfw daemon [--detach]                     headless + локальный UI
   tfw status | stop | ui
 
@@ -101,7 +101,7 @@ func parse(args []string, withDetach bool) (*options, error) {
 	o := &options{hostHeader: "local", logLevel: "info"}
 	fs := flag.NewFlagSet("tfw", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&o.configPath, "config", os.Getenv("TFW_CONFIG"), "конфиг клиента")
+	fs.StringVar(&o.configPath, "config", "", "конфиг клиента (или TFW_CONFIG; по умолчанию ~/.tfw/config.yaml)")
 	fs.StringVar(&o.server, "server", "", "URL сервера (https://connect...)")
 	fs.StringVar(&o.serverAddr, "server-addr", "", "host:port для dial (обход hairpin-NAT)")
 	fs.StringVar(&o.token, "token", "", "токен (или TFW_TOKEN)")
@@ -210,7 +210,7 @@ func waitForPidfile(path string, timeout time.Duration) (daemon.Info, error) {
 }
 
 func runService(o *options, daemonMode bool) int {
-	cfg, err := clientconfig.Load(o.configPath, os.Getenv)
+	cfg, err := clientconfig.Load(clientconfig.ResolvePath(o.configPath, os.Getenv), os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "конфигурация:", err)
 		return 2

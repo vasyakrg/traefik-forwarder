@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -47,18 +49,43 @@ func Default() Config {
 	}
 }
 
-// Load читает файл (если задан) и применяет env.
+// DefaultPath — конфиг клиента по умолчанию: ~/.tfw/config.yaml.
+func DefaultPath() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".tfw", "config.yaml")
+	}
+	return filepath.Join(".tfw", "config.yaml")
+}
+
+// ResolvePath выбирает путь к конфигу: --config, затем TFW_CONFIG,
+// затем DefaultPath. Пустая строка не возвращается никогда.
+func ResolvePath(explicit string, getenv func(string) string) string {
+	if v := strings.TrimSpace(explicit); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(getenv("TFW_CONFIG")); v != "" {
+		return v
+	}
+	return DefaultPath()
+}
+
+// Load читает файл (если задан) и применяет env. Отсутствие файла по
+// умолчанию — не ошибка: клиент работает на значениях Default().
 func Load(path string, getenv func(string) string) (Config, error) {
 	cfg := Default()
 	if path != "" {
 		data, err := os.ReadFile(path)
-		if err != nil {
+		switch {
+		case err == nil:
+			dec := yaml.NewDecoder(bytes.NewReader(data))
+			dec.KnownFields(true)
+			if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+				return cfg, fmt.Errorf("config: разбор %s: %w", path, err)
+			}
+		case errors.Is(err, fs.ErrNotExist) && path == DefaultPath():
+			// Файла ещё нет — это нормальный первый запуск.
+		default:
 			return cfg, fmt.Errorf("config: чтение %s: %w", path, err)
-		}
-		dec := yaml.NewDecoder(bytes.NewReader(data))
-		dec.KnownFields(true)
-		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-			return cfg, fmt.Errorf("config: разбор %s: %w", path, err)
 		}
 	}
 	if v := getenv("TFW_SERVER"); v != "" {

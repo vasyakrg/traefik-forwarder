@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Вход — tfwd</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth">
+<main class="auth-card">
+  <div class="auth-brand"><span class="dot"></span> tfwd <span class="muted">v{{.Version}}</span></div>
+  <p class="auth-sub">{{.IssuerOf}} — вход по паролю и одноразовому коду из authenticator-приложения.</p>
+  {{if .Error}}<p class="auth-error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label>Логин
+      <input name="user" value="{{.User}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    </label>
+    <label>Пароль
+      <input type="password" name="pass" autocomplete="current-password" required>
+    </label>
+    <label>Код 2FA
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required>
+    </label>
+    <button type="submit">Войти</button>
+  </form>
+  <p class="auth-foot muted">Сессия ограничена по времени; выход — кнопкой в панели.</p>
+</main>
+</body>
+</html>

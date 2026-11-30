@@ -24,9 +24,12 @@ auth:
   failuresPerMinute: 10    # per-IP лимит на 401 для публичного /_tunnel
 
 ui:
-  # Список пользователей: "u1:p1,u2:p2". Лучше через TFW_UI_USERS_FILE.
+  # "u1:p1:totp1,u2:p2:totp2": секрет TOTP печатает "tfwd totp".
+  # В проде — только через TFW_UI_USERS_FILE.
   users: ""
   realm: "tfw admin"
+  requireTwoFactor: true    # вход без одноразового кода запрещён
+  sessionTtl: 12h           # срок жизни cookie-сессии админки
 
 limits:
   requestLogPerTunnel: 500

@@ -34,7 +34,7 @@ data-стримы открывает сервер.
 |---|---|
 | `tfwd` | сервер в контейнере на хосте Traefik |
 | `tfw` | клиент для linux/macOS (amd64/arm64) |
-| `tunnels.<домен>` | админ-UI (Basic auth + `sec-only-local@file`) |
+| `tunnels.<домен>` | админ-UI (форма входа + TOTP, `sec-only-local@file`) |
 | `127.0.0.1:4040` | локальный UI клиента (только свои туннели) |
 
 ## Быстрый старт (клиент)
@@ -60,7 +60,8 @@ tfw 3000                      # → https://<случайное-имя>.<ваш-
 tfw --tunnel app=http://localhost:3000 --tunnel api=http://localhost:8080
 ```
 
-Или конфиг `~/.config/tfw/config.yaml` (режим `0600`):
+Или конфиг `~/.tfw/config.yaml` (режим `0600`) — путь по умолчанию,
+если не задан `--config` и не выставлен `TFW_CONFIG`:
 
 ```yaml
 server: https://connect.<ваш-домен>
@@ -131,14 +132,24 @@ tokens:
 ```
 
 ```
-# secrets/tfwd_ui_users — одна строка, ':' и ',' в паролях запрещены
-admin:<пароль>,<логин>:<пароль>
+# secrets/tfwd_ui_users — одна строка на пользователя; ':' и ',' в паролях запрещены.
+# Третье поле — секрет TOTP (base32, 20 байт). Выпускает сам tfwd:
+#   docker compose exec tfwd /tfwd totp -account admin
+admin:<пароль>:<totp-секрет>,<логин>:<пароль>:<totp-секрет>
 ```
 
-Env-переопределения `tfwd`: `TFW_DOMAIN`, `TFW_CONNECT_HOST`, `TFW_UI_HOST`,
-`TFW_LISTEN`, `TFW_ROUTERS_FILE`, `TFW_TOKENS_FILE`, `TFW_UI_USERS(_FILE)`,
+Секрет добавляется в 1Password/Google Authenticator один раз: `tfwd totp` печатает
+и QR для терминала, и `otpauth://`-ссылку. При `ui.requireTwoFactor: true` (по
+умолчанию) tfwd не стартует, если у пользователя нет секрета.
+
+Env-переопределения `tfwd`: `TFWD_CONFIG` (или `TFW_CONFIG`) — путь к конфигу,
+`TFW_DOMAIN`, `TFW_CONNECT_HOST`, `TFW_UI_HOST`, `TFW_LISTEN`, `TFW_ROUTERS_FILE`,
+`TFW_TOKENS_FILE`, `TFW_UI_USERS(_FILE)`, `TFW_UI_REQUIRE_2FA`, `TFW_UI_SESSION_TTL`,
 `TFW_RELEASE_GRACE`, `TFW_MAX_PER_OWNER`, `TFW_LOG_LEVEL`, `TFW_LOG_FORMAT`.
 `SIGHUP` перечитывает файл токенов без рестарта.
+
+Клиент `tfw` ищет конфиг так: `--config` → `TFW_CONFIG` → `~/.tfw/config.yaml`
+(отсутствие файла — нормально: работают значения по умолчанию и env).
 
 ## Протокол
 
@@ -159,7 +170,12 @@ Data-стримы открывает сервер (по одному на HTTP-�
 
 - Публичны только `connect.<домен>` (WS с токеном) и сами туннели.
 - Админ-UI закрыт двумя контурами: Traefik-middleware `sec-only-local@file` (сети
-  хоста/офиса) и Basic auth по списку из `TFW_UI_USERS(_FILE)`.
+  хоста/офиса) и вход по паролю + TOTP (RFC 6238) из `TFW_UI_USERS(_FILE)`.
+- Сессия — HttpOnly/SameSite-cookie на 12 часов (настраивается `ui.sessionTtl`).
+  Basic auth не принимается: иначе второй фактор обходится одним заголовком.
+  Неудачные попытки входа лимитируются per-IP (`auth.failuresPerMinute`).
+- Форма входа отдаёт CSP, `X-Frame-Options: DENY` и `Referrer-Policy: no-referrer`;
+  редирект после входа — только на локальный путь.
 - Токены сравниваются по SHA-256, в логи не попадают; 401 на `/_tunnel` лимитируется per-IP.
 - Basic auth публичного URL туннеля и `--allow-ip` проверяет сам tfwd (constant-time).
 - Контейнер non-root, `read_only`, `cap_drop: ALL`; из записи — только `tunnels.yml`

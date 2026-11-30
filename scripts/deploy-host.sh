@@ -37,6 +37,18 @@ TFW_ENV_FILE="$ENV_FILE" "$SRC/scripts/render-deploy.sh" "$RENDER" >/dev/null
 mkdir -p "$DST/dynamic" "$DST/tfwd" "$DST/secrets"
 chmod 700 "$DST/secrets"
 
+# gen_totp_secret — 20 случайных байт в base32 без padding (RFC 4648).
+gen_totp_secret() {
+  if command -v base32 >/dev/null 2>&1; then
+    head -c 20 /dev/urandom | base32 | tr -d '=\n'
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import base64,os;print(base64.b32encode(os.urandom(20)).decode().rstrip("="))'
+  else
+    echo "нужен base32 или python3 для генерации TOTP-секрета" >&2
+    return 1
+  fi
+}
+
 install -m 0644 "$RENDER/tunnel-static.yml" "$DST/dynamic/tunnel-static.yml"
 echo "обновлён dynamic/tunnel-static.yml"
 
@@ -79,9 +91,26 @@ fi
 
 if [ ! -f "$DST/secrets/tfwd_ui_users" ]; then
   PASS="$(openssl rand -hex 12)"
+  TOTP="$(gen_totp_secret)"
   umask 077
-  printf 'admin:%s' "$PASS" > "$DST/secrets/tfwd_ui_users"
-  echo "создан secrets/tfwd_ui_users (admin / $PASS)"
+  printf 'admin:%s:%s\n' "$PASS" "$TOTP" > "$DST/secrets/tfwd_ui_users"
+  echo "создан secrets/tfwd_ui_users (admin / $PASS, TOTP-секрет $TOTP)"
+else
+  # Обновление со старого формата "user:password": дописываем TOTP-секрет,
+  # иначе tfwd откажется стартовать с requireTwoFactor: true.
+  users_line="$(head -n1 "$DST/secrets/tfwd_ui_users")"
+  case "$users_line" in
+    *:*:*)
+      echo "TOTP-секрет в secrets/tfwd_ui_users уже есть"
+      ;;
+    *)
+      TOTP="$(gen_totp_secret)"
+      cp -a "$DST/secrets/tfwd_ui_users" "$DST/secrets/tfwd_ui_users.bak-$(date +%Y%m%d-%H%M%S)"
+      umask 077
+      printf '%s:%s\n' "$users_line" "$TOTP" > "$DST/secrets/tfwd_ui_users"
+      echo "в secrets/tfwd_ui_users дописан TOTP-секрет: $TOTP (бэкап рядом)"
+      ;;
+  esac
 fi
 
 install -m 0644 "$RENDER/docker-compose.yml" "$DST/tfwd/docker-compose.yml"
@@ -99,6 +128,7 @@ cat <<EOF
 
 Дальше (см. deploy/runbook.md):
   cd $DST/tfwd && docker compose up -d && docker compose logs -f tfwd
-  - админ-UI закрыт sec-only-local@file и Basic auth из tfwd_ui_users
-  - токен клиента и пароль админ-UI напечатаны выше (или в $DST/secrets)
+  - админ-UI закрыт sec-only-local@file; вход — логин, пароль и TOTP-код
+  - токен клиента, пароль админ-UI и TOTP-секрет напечатаны выше (или в $DST/secrets)
+  - TOTP-секрет добавьте в 1Password/authenticator вручную: тип TOTP, SHA1, 6 цифр, 30 с
 EOF

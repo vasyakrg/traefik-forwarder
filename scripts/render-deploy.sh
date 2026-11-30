@@ -26,7 +26,7 @@ TFW_APEX_HOST="${TFW_APEX_HOST:-$TFW_DOMAIN}"
 TFW_ACME_RESOLVER="${TFW_ACME_RESOLVER:-le}"
 TFW_IMAGE="${TFW_IMAGE:-ghcr.io/vasyakrg/traefik-forwarder}"
 TFW_OWNER="${TFW_OWNER:-dev}"
-TFW_CONFIG_PATH="${TFW_CONFIG_PATH:-$HOME/.config/tfw/config.yaml}"
+TFW_CONFIG_PATH="${TFW_CONFIG_PATH:-$HOME/.tfw/config.yaml}"
 TFW_PLIST_LABEL="${TFW_PLIST_LABEL:-local.tfw}"
 TFW_VERSION="${TFW_VERSION:-$(tr -d '[:space:]' < "$ROOT/VERSION" 2>/dev/null || echo 0.0.0)}"
 export TFW_CONNECT_HOST TFW_UI_HOST TFW_APEX_HOST TFW_ACME_RESOLVER TFW_IMAGE TFW_OWNER \

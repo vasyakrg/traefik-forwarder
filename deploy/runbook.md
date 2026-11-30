@@ -56,9 +56,10 @@ ssh root@$TFW_HOST "/root/tfw-src/scripts/deploy-host.sh $TFW_STACK_DIR"
 - создаёт пустой `dynamic/tunnels.yml` (дальше его пишет только tfwd);
 - `tfwd/config.yaml` и `tfwd/docker-compose.yml` из шаблонов;
 - секреты `secrets/tfwd_tokens` и `secrets/tfwd_ui_users` (если их ещё нет) и печатает
-  токен и пароль администратора;
-- права: секреты `0400 65532:65532`, каталог `dynamic` — `65532:65532` (tfwd пишет
-  `tunnels.yml`, Traefik и traefik-manager работают от root и это не задевает).
+  токен, пароль и TOTP-секрет администратора; файл со старым форматом
+  `admin:<пароль>` дополняется секретом автоматически (с бэкапом);
+- права: секреты `0400 65532:65532`, каталог `dynamic` — `root:65532 2770`
+  (tfwd пишет `tunnels.yml`; Traefik с `cap_drop: ALL` не прочитает чужой каталог).
 
 Проверить, что получилось, можно локально: `task render` → `deploy/rendered/`.
 
@@ -90,6 +91,30 @@ curl -sS -u admin:<пароль> "https://tunnels.$TFW_DOMAIN/api/stats"
 # временный роутер туннеля (после подключения клиента)
 docker compose exec traefik wget -qO- http://127.0.0.1:8081/api/http/routers | grep tfw-tunnel
 ```
+
+## 5a. Вход в админ-UI и 2FA
+
+Админка открывается по паролю и одноразовому коду. Секрет TOTP печатает сам tfwd:
+
+```bash
+ssh root@$TFW_HOST "cd $TFW_STACK_DIR/tfwd && docker compose exec tfwd /tfwd totp -account admin"
+# секрет:        XXXX...   ← добавьте в 1Password/authenticator (TOTP, SHA1, 6 цифр, 30 с)
+# otpauth:       otpauth://totp/tfw%20admin:admin?...
+# строка для TFW_UI_USERS: admin:<пароль>:XXXX...
+```
+
+Секрет уже лежит в `$TFW_STACK_DIR/secrets/tfwd_ui_users` третьим полем — команда выше
+нужна, чтобы получить QR/ссылку для телефона. Сменить пароль или секрет:
+
+```bash
+ssh root@$TFW_HOST "printf 'admin:<новый-пароль>:<секрет>\n' > $TFW_STACK_DIR/secrets/tfwd_ui_users \
+  && chown 65532:65532 $TFW_STACK_DIR/secrets/tfwd_ui_users \
+  && chmod 0400 $TFW_STACK_DIR/secrets/tfwd_ui_users \
+  && cd $TFW_STACK_DIR/tfwd && docker compose restart tfwd"
+```
+
+Проверка без браузера: `curl -s -o /dev/null -w '%{http_code}\n' https://tunnels.$TFW_DOMAIN/api/tunnels`
+должен вернуть `401`, а `/login` — `200`.
 
 ## 6. Откат
 

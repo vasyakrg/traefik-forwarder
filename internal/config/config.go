@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vasyakrg/traefik-forwarder/internal/totp"
 )
 
 // Config — конфигурация tfwd.
@@ -59,10 +61,13 @@ type Auth struct {
 	FailuresPerMinute int    `yaml:"failuresPerMinute"`
 }
 
-// UI — админ-интерфейс. Пользователи берутся из TFW_UI_USERS(_FILE) или ui.users.
+// UI — админ-интерфейс: форма входа, сессия в cookie и обязательный TOTP.
+// Пользователи берутся из TFW_UI_USERS(_FILE) или ui.users.
 type UI struct {
-	Users string `yaml:"users"`
-	Realm string `yaml:"realm"`
+	Users            string        `yaml:"users"`
+	Realm            string        `yaml:"realm"`
+	RequireTwoFactor bool          `yaml:"requireTwoFactor"`
+	SessionTTL       time.Duration `yaml:"sessionTtl"`
 }
 
 // Limits — лимиты памяти и HTTP.
@@ -76,10 +81,11 @@ type Limits struct {
 	WSMessageMax        int           `yaml:"wsMessageMax"`
 }
 
-// User — пара логин/пароль админ-UI.
+// User — учётка админ-UI: логин, пароль и секрет TOTP (base32).
 type User struct {
 	Name     string
 	Password string
+	TOTP     string
 }
 
 // Default возвращает конфигурацию по умолчанию.
@@ -97,7 +103,7 @@ func Default() Config {
 			Reserved:     []string{"connect", "tunnels", "ui", "admin", "api", "www", "traefik", "dev"},
 		},
 		Auth:     Auth{FailuresPerMinute: 10},
-		UI:       UI{Realm: "tfw admin"},
+		UI:       UI{Realm: "tfw admin", RequireTwoFactor: true, SessionTTL: 12 * time.Hour},
 		Limits:   Limits{RequestLogPerTunnel: 500, RequestLogGlobal: 5000, EventsLog: 200, ControlQueue: 256, MaxHeaderBytes: 1 << 20, ReadHeaderTimeout: 10 * time.Second, WSMessageMax: 64 << 10},
 		LogLevel: "info", LogFormat: "json",
 	}
@@ -168,6 +174,15 @@ func applyEnv(c *Config, getenv func(string) string, readFile func(string) ([]by
 	}
 	str("TFW_TOKENS_FILE", &c.Auth.TokensFile)
 	str("TFW_UI_REALM", &c.UI.Realm)
+	dur("TFW_UI_SESSION_TTL", &c.UI.SessionTTL)
+	if v := getenv("TFW_UI_REQUIRE_2FA"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: TFW_UI_REQUIRE_2FA: %w", err))
+		} else {
+			c.UI.RequireTwoFactor = b
+		}
+	}
 	if err := mergeSecret("TFW_UI_USERS", &c.UI.Users, getenv, readFile); err != nil {
 		errs = append(errs, err)
 	}
@@ -240,10 +255,19 @@ func ParseUsers(s string) ([]User, error) {
 			continue
 		}
 		parts := strings.Split(pair, ":")
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("ui: %q не в формате user:password (двоеточия в пароле запрещены)", pair)
+		if len(parts) != 2 && len(parts) != 3 {
+			return nil, fmt.Errorf("ui: %q не в формате user:password[:totpSecret] (двоеточия в пароле запрещены)", pair)
 		}
 		name, pass := strings.TrimSpace(parts[0]), parts[1]
+		var secret string
+		if len(parts) == 3 {
+			secret = totp.Normalize(parts[2])
+			if secret != "" {
+				if err := totp.CheckSecret(secret); err != nil {
+					return nil, fmt.Errorf("ui: %q: %w", pair, err)
+				}
+			}
+		}
 		if name == "" || pass == "" {
 			return nil, fmt.Errorf("ui: пустой логин или пароль в %q", pair)
 		}
@@ -251,7 +275,7 @@ func ParseUsers(s string) ([]User, error) {
 			return nil, fmt.Errorf("ui: пользователь %q указан дважды", name)
 		}
 		seen[name] = struct{}{}
-		out = append(out, User{Name: name, Password: pass})
+		out = append(out, User{Name: name, Password: pass, TOTP: secret})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("ui: нет ни одного пользователя")
@@ -314,6 +338,20 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	} else {
 		c.users = users
+		if c.UI.RequireTwoFactor {
+			for _, u := range users {
+				if u.TOTP == "" {
+					errs = append(errs, fmt.Errorf("ui: пользователь %q без 2FA — нужен %s:password:secret (секрет печатает 'tfwd totp')", u.Name, u.Name))
+					continue
+				}
+				if err := totp.CheckSecret(u.TOTP); err != nil {
+					errs = append(errs, fmt.Errorf("ui: пользователь %q: %w", u.Name, err))
+				}
+			}
+		}
+	}
+	if c.UI.SessionTTL < time.Minute || c.UI.SessionTTL > 30*24*time.Hour {
+		errs = append(errs, fmt.Errorf("ui.sessionTtl: %s вне диапазона 1m..720h", c.UI.SessionTTL))
 	}
 	if c.Limits.RequestLogPerTunnel < 1 || c.Limits.RequestLogGlobal < 1 || c.Limits.EventsLog < 1 {
 		errs = append(errs, errors.New("limits: размеры журналов должны быть положительными"))
