@@ -11,6 +11,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:1rem;pa
 section{padding:1.2rem 1.5rem;border-bottom:1px solid var(--border)}
 h2{font-size:.95rem;margin:0 0 .8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 table{width:100%;border-collapse:collapse}
+#tokens{width:auto}
 th{text-align:left;font-weight:500;color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;padding:.45rem .5rem;border-bottom:1px solid var(--border)}
 td{padding:.5rem;border-bottom:1px solid #1b212b;font-variant-numeric:tabular-nums}
 .num{text-align:right}

@@ -88,6 +88,11 @@ tasks:
     cmds:
       - ./scripts/e2e.sh
 
+  shots:
+    desc: Переснять скриншоты админки в docs/img (нужны node 21+, Chrome, Pillow)
+    cmds:
+      - ./scripts/ui-shots.sh
+
   render:
     desc: Отрендерить deploy-шаблоны из .env в deploy/rendered
     cmds:

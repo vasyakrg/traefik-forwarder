@@ -49,6 +49,7 @@
 | `scripts/release.sh` | bump + commit + tag + push (+ `--watch`, `--tap`) |
 | `scripts/brew-tap.sh` | обновление формулы в `vasyakrg/homebrew-tap` |
 | `scripts/favicon.py` | фавикон админки из `docs/img/icon.webp` (Pillow + numpy) |
+| `scripts/ui-shots.sh` | скриншоты админки в `docs/img/` (стенд + headless Chrome по CDP) |
 | `deploy/runbook.md` | подробный runbook (TLS, секреты, откат) |
 | `docs/architecture.*` | схема работы |
 

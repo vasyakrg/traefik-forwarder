@@ -332,7 +332,9 @@
     const data = await r.json();
     sinceRequests = data.next;
     const tbody = document.querySelector("#requests tbody");
-    for (const rec of data.requests) {
+    // Сервер отдаёт записи новыми первыми, а lastSeq растёт: без обратного
+    // порядка гард по seq отбросил бы всё, кроме самой свежей записи.
+    for (const rec of data.requests.slice().reverse()) {
       if (rec.seq <= lastSeq) continue;
       lastSeq = rec.seq;
       const tr = el("tr");
