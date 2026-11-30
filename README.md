@@ -113,9 +113,13 @@ task render                # → deploy/rendered/
 scp .env root@$TFW_HOST:$TFW_STACK_DIR/.env
 scp -r deploy scripts root@$TFW_HOST:/root/tfw-src/
 ssh root@$TFW_HOST "/root/tfw-src/scripts/deploy-host.sh $TFW_STACK_DIR"
-# затем: якорь сертификата в dynamic/certs.yml, сервис tfwd в docker-compose.yml
-docker compose up -d tfwd
+ssh root@$TFW_HOST "cd $TFW_STACK_DIR/tfwd && docker compose up -d"
 ```
+
+`deploy-host.sh` идемпотентен: кладёт статические роутеры, при отсутствии
+дописывает якорь wildcard-сертификата в `dynamic/certs.yml`, создаёт
+`tfwd/` (config + отдельный compose-проект), секреты и права. Стек Traefik
+не редактируется, tfwd подключается к его внешней сети `webproxy`.
 
 Секреты (0600, docker secrets):
 
