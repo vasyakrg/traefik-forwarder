@@ -118,7 +118,8 @@ git push -q origin "$tag"
 echo "запушено: main и $tag"
 
 remote_url="$(git remote get-url origin)"
-repo="$(printf '%s' "$remote_url" | sed -E 's#.*github\.com[:/](.+)(\.git)?$#\1#')"
+repo="$(printf '%s' "$remote_url" | sed -E 's#.*github\.com[:/](.+)$#\1#')"
+repo="${repo%.git}"
 echo "workflow: https://github.com/$repo/actions"
 
 if [ "$WATCH" = "1" ]; then
