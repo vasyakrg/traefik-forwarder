@@ -100,8 +100,12 @@ fi
 
 # --- изменения --------------------------------------------------------------
 printf '%s\n' "$next" > VERSION
-git add VERSION
-git commit -q -m "chore(release): $tag"
+if [ -n "$(git status --porcelain VERSION)" ]; then
+  git add VERSION
+  git commit -q -m "chore(release): $tag"
+else
+  echo "VERSION уже $next — коммит не нужен"
+fi
 git tag -a "$tag" -m "Release $tag"
 
 if [ "$NO_PUSH" = "1" ]; then
