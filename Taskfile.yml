@@ -1,0 +1,97 @@
+version: '3'
+
+# Все задачи проекта. Локально кэш Go кладём внутрь репозитория: ~/go/pkg/mod
+# в песочнице недоступен на запись. В CI переменные можно переопределить.
+vars:
+  VERSION:
+    sh: cat VERSION
+  MODULE: github.com/vasyakrg/traefik-forwarder
+  LDFLAGS: '-s -w -X {{.MODULE}}/internal/buildinfo.Version={{.VERSION}}'
+  IMAGE: ghcr.io/vasyakrg/traefik-forwarder
+
+env:
+  GOPATH: '{{.ROOT_DIR}}/.gopath'
+  GOMODCACHE: '{{.ROOT_DIR}}/.gomodcache'
+  GOCACHE: '{{.ROOT_DIR}}/.cache/go-build'
+  CGO_ENABLED: '0'
+
+tasks:
+  default:
+    desc: Тесты
+    cmds:
+      - task: test
+
+  test:
+    desc: go test -race
+    cmds:
+      - go test -race ./...
+
+  vet:
+    desc: go vet
+    cmds:
+      - go vet ./...
+
+  fmt:
+    desc: Форматирование
+    cmds:
+      - gofmt -l -w .
+
+  fmt:check:
+    desc: Проверка форматирования
+    cmds:
+      - 'test -z "$(gofmt -l .)" || { echo "не отформатированы:"; gofmt -l .; exit 1; }'
+
+  lint:
+    desc: vet + fmt:check + shellcheck
+    deps: [vet]
+    cmds:
+      - task: fmt:check
+      - shellcheck scripts/*.sh
+
+  build:
+    desc: Собрать tfwd и tfw в bin/
+    cmds:
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/tfwd ./cmd/tfwd
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/tfw ./cmd/tfw
+
+  build:all:
+    desc: Кросс-сборка клиента и сервера в dist/
+    cmds:
+      - |
+        set -euo pipefail
+        mkdir -p dist
+        for os in linux darwin; do
+          for arch in amd64 arm64; do
+            out="dist/tfw_{{.VERSION}}_${os}_${arch}"
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o "$out" ./cmd/tfw
+            tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
+            rm -f "$out"
+          done
+        done
+        for arch in amd64 arm64; do
+          out="dist/tfwd_{{.VERSION}}_linux_${arch}"
+          GOOS=linux GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o "$out" ./cmd/tfwd
+          tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
+          rm -f "$out"
+        done
+        ( cd dist && sha256sum *.tar.gz > checksums.txt )
+
+  image:
+    desc: Собрать локальный образ
+    cmds:
+      - docker build --build-arg VERSION={{.VERSION}} -t {{.IMAGE}}:{{.VERSION}} .
+
+  e2e:
+    desc: Локальный end-to-end без Traefik
+    cmds:
+      - ./scripts/e2e.sh
+
+  version:
+    desc: Текущая версия
+    cmds:
+      - echo {{.VERSION}}
+
+  release:
+    desc: 'bump + commit + tag + push: task release -- patch|minor|major|X.Y.Z'
+    cmds:
+      - ./scripts/release.sh {{.CLI_ARGS}}

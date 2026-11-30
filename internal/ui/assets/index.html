@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tfwd — туннели</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="dot"></span> tfwd <span class="muted" id="version"></span></div>
+  <div class="counters" id="counters"></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<section>
+  <h2>Туннели</h2>
+  <table id="tunnels">
+    <thead><tr><th>Имя</th><th>Публичный URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">avg/p95, мс</th><th class="num">Байты</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty" id="no-tunnels">Нет подключённых туннелей.</p>
+</section>
+
+<section>
+  <div class="row">
+    <h2>Запросы</h2>
+    <div class="controls">
+      <select id="filter"><option value="">все туннели</option></select>
+      <label><input type="checkbox" id="live" checked> live</label>
+      <button id="clear" class="ghost">очистить</button>
+    </div>
+  </div>
+  <table id="requests">
+    <thead><tr><th>Время</th><th>Туннель</th><th>Метод</th><th>Путь</th><th class="num">Статус</th><th class="num">мс</th><th class="num">Размер</th><th>IP</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>События</h2>
+  <ul id="events" class="events"></ul>
+</section>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

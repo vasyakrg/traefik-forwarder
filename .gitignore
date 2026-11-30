@@ -1,0 +1,10 @@
+/bin/
+/dist/
+/.gomodcache/
+/.gopath/
+/.cache/
+secrets/
+.env
+.env.*
+*.log
+.DS_Store

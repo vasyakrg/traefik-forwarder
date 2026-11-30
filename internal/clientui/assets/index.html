@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tfw — мои туннели</title>
+<style>
+:root{--bg:#0f1115;--panel:#151922;--border:#232a36;--text:#e6e6e6;--muted:#8b93a1;--ok:#3ddc97;--warn:#ffb020;--err:#ff5c5c;--link:#7cc4ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:1rem 1.5rem;border-bottom:1px solid var(--border)}
+.brand{font-weight:600;display:flex;gap:.5rem;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--err)}.dot.ok{background:var(--ok)}
+h2{font-size:.9rem;margin:1.2rem 1.5rem .6rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+table{width:100%;border-collapse:collapse;margin:0 1.5rem;width:calc(100% - 3rem)}
+th{text-align:left;font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:.45rem .5rem;border-bottom:1px solid var(--border)}
+td{padding:.55rem .5rem;border-bottom:1px solid #1b212b;vertical-align:middle}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+.pill{display:inline-block;padding:.05rem .45rem;border-radius:999px;font-size:.72rem;border:1px solid var(--border);color:var(--muted)}
+.pill.ok{color:var(--ok);border-color:#1e4a3a}.pill.warn{color:var(--warn);border-color:#4a3a1e}.pill.err{color:var(--err);border-color:#4a1e1e}
+button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.28rem .55rem;font:inherit;cursor:pointer}
+button:hover{border-color:var(--link)}
+.muted{color:var(--muted)}
+.empty{margin:0 1.5rem;color:var(--muted)}
+section{margin-bottom:1rem}
+ul.events{list-style:none;margin:0 1.5rem;padding:0;max-height:180px;overflow:auto}
+ul.events li{color:var(--muted);font-size:.82rem;padding:.2rem 0;border-bottom:1px solid #1b212b}
+</style>
+</head>
+<body>
+<header><div class="brand"><span class="dot" id="dot"></span> tfw <span class="muted" id="version"></span></div><div class="muted" id="hint"></div></header>
+<section>
+  <h2>Мои туннели</h2>
+  <table id="tunnels"><thead><tr><th>Имя</th><th>URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">Байты</th><th></th></tr></thead><tbody></tbody></table>
+  <p class="empty" id="none">Пока нет туннелей.</p>
+</section>
+<section>
+  <h2>Запросы</h2>
+  <table id="requests"><thead><tr><th>Время</th><th>Туннель</th><th>Метод</th><th>Путь</th><th class="num">Статус</th><th class="num">мс</th><th class="num">Размер</th><th>IP</th></tr></thead><tbody></tbody></table>
+</section>
+<section>
+  <h2>События</h2>
+  <ul class="events" id="events"></ul>
+</section>
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var sinceReq=0,lastSeq=0,sinceEv=0;
+function fmtBytes(n){n=Number(n)||0;var u=["Б","КБ","МБ","ГБ"],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?1:0)+" "+u[i]}
+function fmtTime(s){if(!s)return"";var d=new Date(s);return isNaN(d)?s:d.toLocaleTimeString("ru-RU",{hour12:false})}
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
+function cls(code){return code>=500?"err":code>=400?"warn":"ok"}
+function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"}})}
+function loadTunnels(){
+ return fetch("/api/tunnels",{cache:"no-store"}).then(function(r){return r.json()}).then(function(d){
+  var tb=document.querySelector("#tunnels tbody");tb.innerHTML="";
+  d.tunnels.forEach(function(t){
+   var tr=el("tr");
+   tr.appendChild(el("td",null,t.name));
+   var u=el("td");if(t.url){var a=el("a",null,t.url);a.href=t.url;a.target="_blank";a.rel="noreferrer";u.appendChild(a)}else{u.appendChild(el("span","muted","—"))}tr.appendChild(u);
+   tr.appendChild(el("td","muted",t.local));
+   var s=el("td");s.appendChild(el("span","pill "+cls(t.status==="connected"?200:t.status==="error"?500:400),t.status));if(t.error)s.appendChild(el("div","muted",t.error));tr.appendChild(s);
+   tr.appendChild(el("td","num",String(t.stats.requests||0)));
+   tr.appendChild(el("td","num",String((t.stats.status4xx||0)+(t.stats.status5xx||0))));
+   tr.appendChild(el("td","num",fmtBytes(t.stats.bytesOut)));
+   var act=el("td");var b=el("button",null,t.status==="disabled"?"включить":"отключить");
+   b.addEventListener("click",function(){post("/api/tunnels/"+encodeURIComponent(t.name)+"/"+(t.status==="disabled"?"enable":"disable")).then(loadTunnels)});
+   act.appendChild(b);tr.appendChild(act);
+   tb.appendChild(tr);
+  });
+  $("none").style.display=d.tunnels.length?"none":"block";
+  var any=d.tunnels.some(function(t){return t.status==="connected"});
+  $("dot").className="dot "+(any?"ok":"");
+ });
+}
+function loadRequests(){
+ return fetch("/api/requests?since="+sinceReq+"&limit=200",{cache:"no-store"}).then(function(r){return r.json()}).then(function(d){
+  sinceReq=d.next;var tb=document.querySelector("#requests tbody");
+  d.requests.forEach(function(rec){
+   if(rec.seq<=lastSeq)return;lastSeq=rec.seq;
+   var tr=el("tr");
+   tr.appendChild(el("td","muted",fmtTime(rec.ts)));
+   tr.appendChild(el("td",null,rec.tunnel||""));
+   tr.appendChild(el("td",null,rec.method));
+   tr.appendChild(el("td",null,rec.path));
+   tr.appendChild(el("td","num "+cls(rec.status),String(rec.status)));
+   tr.appendChild(el("td","num",(rec.durMs||0).toFixed(1)));
+   tr.appendChild(el("td","num",fmtBytes(rec.respBytes)));
+   tr.appendChild(el("td","muted",rec.ip||""));
+   tb.insertBefore(tr,tb.firstChild);
+  });
+  while(tb.children.length>300)tb.removeChild(tb.lastChild);
+ });
+}
+function loadEvents(){
+ return fetch("/api/events?since="+sinceEv+"&limit=100",{cache:"no-store"}).then(function(r){return r.json()}).then(function(d){
+  sinceEv=d.next;var l=$("events");
+  d.events.forEach(function(ev){
+   var li=el("li");li.appendChild(el("span","muted",fmtTime(ev.ts)+" "));li.appendChild(el("b",null,ev.kind));
+   if(ev.tunnel)li.appendChild(document.createTextNode(" "+ev.tunnel));
+   if(ev.message)li.appendChild(document.createTextNode(" — "+ev.message));
+   l.insertBefore(li,l.firstChild);
+  });
+  while(l.children.length>200)l.removeChild(l.lastChild);
+ });
+}
+function tick(){Promise.all([loadTunnels(),loadRequests(),loadEvents()]).catch(function(){})}
+tick();setInterval(tick,1500);
+})();
+</script>
+</body>
+</html>

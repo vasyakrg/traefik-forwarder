@@ -1,0 +1,15 @@
+.git
+.gitignore
+.dockerignore
+Dockerfile
+deploy
+docs
+bin
+dist
+.gomodcache
+.github
+*.md
+**/*_test.go
+secrets
+.env
+.env.*

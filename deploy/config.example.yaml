@@ -1,0 +1,40 @@
+# Конфиг tfwd. Секреты — только в env/файлах, здесь их нет.
+domain: dev.egorovanet.ru
+publicHosts:
+  connect: connect.dev.egorovanet.ru   # публичный WS-эндпоинт клиентов
+  ui: tunnels.dev.egorovanet.ru        # админ-UI (закрыт sec-only-local в Traefik)
+
+listen: ":8080"
+
+routers:
+  # Файл в каталоге, который читает file provider Traefik (watch: true).
+  # Имя обязано быть tunnels.yml — иначе tfwd откажется стартовать.
+  file: /etc/traefik/dynamic/tunnels.yml
+  debounce: 100ms
+
+registry:
+  releaseGrace: 30s        # сколько имя держится за владельцем после обрыва
+  maxTunnels: 100
+  maxPerOwner: 5
+  reservedNames: [connect, tunnels, ui, admin, api, www, traefik, dev]
+
+auth:
+  tokensFile: /run/secrets/tfwd_tokens
+  failuresPerMinute: 10    # per-IP лимит на 401 для публичного /_tunnel
+
+ui:
+  # Список пользователей: "u1:p1,u2:p2". Лучше через TFW_UI_USERS_FILE.
+  users: ""
+  realm: "tfw admin"
+
+limits:
+  requestLogPerTunnel: 500
+  requestLogGlobal: 5000
+  eventsLog: 200
+  controlQueue: 256
+  maxHeaderBytes: 1048576
+  readHeaderTimeout: 10s
+  wsMessageMax: 65536
+
+logLevel: info
+logFormat: json

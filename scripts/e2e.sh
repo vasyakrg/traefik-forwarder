@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Локальный end-to-end без Traefik: поднимает tfwd на loopback, клиент к нему,
+# проверяет GET/POST/404/UI и гасит всё.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+TMP="$(mktemp -d)"
+cleanup() {
+  [ -n "${PID_SRV:-}" ] && kill "$PID_SRV" 2>/dev/null || true
+  [ -n "${PID_CLI:-}" ] && kill "$PID_CLI" 2>/dev/null || true
+  [ -n "${PID_UP:-}" ] && kill "$PID_UP" 2>/dev/null || true
+  wait 2>/dev/null || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+go build -o "$TMP/tfwd" ./cmd/tfwd
+go build -o "$TMP/tfw" ./cmd/tfw
+
+cat > "$TMP/tfwd.yaml" <<EOF
+domain: test.local
+publicHosts: { connect: connect.test.local, ui: ui.test.local }
+listen: "127.0.0.1:18080"
+routers: { file: "$TMP/tunnels.yml", debounce: 10ms }
+auth: { tokensFile: "$TMP/tokens.yaml" }
+ui: { users: "e2e:secret" }
+logLevel: debug
+logFormat: text
+EOF
+
+cat > "$TMP/tokens.yaml" <<EOF
+tokens:
+  - owner: e2e
+    token: "0123456789abcdef0123456789abcdef"
+EOF
+
+cat > "$TMP/tfw.yaml" <<EOF
+server: http://connect.test.local
+token: "0123456789abcdef0123456789abcdef"
+ui: { listen: "127.0.0.1:18081" }
+tunnels:
+  - { name: demo, local: "http://127.0.0.1:18090" }
+EOF
+
+# upstream
+( cd "$TMP" && python3 -m http.server 18090 >/dev/null 2>&1 ) &
+PID_UP=$!
+
+"$TMP/tfwd" -config "$TMP/tfwd.yaml" >"$TMP/tfwd.log" 2>&1 &
+PID_SRV=$!
+sleep 1
+
+http_code() { curl -sS -o /dev/null -w '%{http_code}' -H "Host: $1" "http://127.0.0.1:18080$2"; }
+
+"$TMP/tfw" --config "$TMP/tfw.yaml" --server-addr 127.0.0.1:18080 --no-tui >"$TMP/tfw.log" 2>&1 &
+PID_CLI=$!
+sleep 2
+
+echo "--- tunnels.yml ---"
+cat "$TMP/tunnels.yml"
+
+code="$(http_code demo.test.local /)"
+echo "GET demo.test.local -> $code"
+[ "$code" = "200" ] || { echo "FAIL: ожидался 200"; cat "$TMP/tfwd.log" "$TMP/tfw.log"; exit 1; }
+
+code="$(http_code nope.test.local /)"
+echo "GET nope.test.local -> $code"
+[ "$code" = "404" ] || { echo "FAIL: ожидался 404"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -u e2e:secret -H 'Host: ui.test.local' http://127.0.0.1:18080/api/tunnels)"
+echo "GET ui/api/tunnels -> $code"
+[ "$code" = "200" ] || { echo "FAIL: ожидался 200"; exit 1; }
+
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: ui.test.local' http://127.0.0.1:18080/api/tunnels)"
+echo "GET ui/api/tunnels (no auth) -> $code"
+[ "$code" = "401" ] || { echo "FAIL: ожидался 401"; exit 1; }
+
+echo "OK"

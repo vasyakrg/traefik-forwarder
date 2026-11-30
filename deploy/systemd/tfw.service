@@ -1,0 +1,15 @@
+[Unit]
+Description=tfw — туннели через Traefik
+Documentation=https://github.com/vasyakrg/traefik-forwarder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tfw daemon --no-tui
+Restart=always
+RestartSec=5
+Environment=TFW_CONFIG=%h/.config/tfw/config.yaml
+
+[Install]
+WantedBy=default.target

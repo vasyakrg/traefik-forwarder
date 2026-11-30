@@ -1,0 +1,434 @@
+// Package client поднимает WSS+yamux-сессии к серверу и проксирует трафик в локальные сервисы.
+package client
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/hashicorp/yamux"
+
+	"github.com/vasyakrg/traefik-forwarder/internal/clientstate"
+	"github.com/vasyakrg/traefik-forwarder/internal/protocol"
+)
+
+const (
+	dialTimeout    = 10 * time.Second
+	registerWait   = 15 * time.Second
+	minBackoff     = time.Second
+	maxBackoff     = 30 * time.Second
+	wsMessageLimit = 64 << 10
+)
+
+// Spec — описание одного туннеля.
+type Spec struct {
+	Name       string
+	Local      string
+	HostHeader string
+	AuthUser   string
+	AuthPass   string
+	AllowIPs   []string
+}
+
+// Options — общие настройки клиента.
+type Options struct {
+	Server     string
+	ServerAddr string
+	Token      string
+	Version    string
+	Insecure   bool // не проверять сертификат локального https-таргета
+}
+
+// Supervisor управляет набором туннелей.
+type Supervisor struct {
+	opts   Options
+	state  *clientstate.State
+	logger *slog.Logger
+	mu     sync.Mutex
+	work   map[string]*worker
+}
+
+type worker struct {
+	spec    Spec
+	opts    Options
+	state   *clientstate.State
+	logger  *slog.Logger
+	enabled atomic.Bool
+	wake    chan struct{}
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+}
+
+type fatalError struct{ err error }
+
+func (e fatalError) Error() string { return e.err.Error() }
+func (e fatalError) Unwrap() error { return e.err }
+
+// New создаёт супервизор.
+func New(opts Options, specs []Spec, state *clientstate.State, logger *slog.Logger) *Supervisor {
+	s := &Supervisor{opts: opts, state: state, logger: logger, work: make(map[string]*worker, len(specs))}
+	for _, spec := range specs {
+		w := &worker{spec: spec, opts: opts, state: state, logger: logger, wake: make(chan struct{}, 1)}
+		w.enabled.Store(true)
+		s.work[spec.Name] = w
+	}
+	return s
+}
+
+// Start запускает все туннели; блокируется до отмены ctx.
+func (s *Supervisor) Start(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, w := range s.work {
+		wg.Add(1)
+		go func(w *worker) {
+			defer wg.Done()
+			w.run(ctx)
+		}(w)
+	}
+	wg.Wait()
+}
+
+// Disable отключает туннель и запрещает авто-реконнект.
+func (s *Supervisor) Disable(name string) {
+	s.mu.Lock()
+	w, ok := s.work[name]
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	w.enabled.Store(false)
+	w.interrupt()
+	s.state.AddEvent("disabled", name, "отключён пользователем")
+}
+
+// Enable снова включает туннель.
+func (s *Supervisor) Enable(name string) {
+	s.mu.Lock()
+	w, ok := s.work[name]
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	w.enabled.Store(true)
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+	s.state.AddEvent("enabled", name, "включён пользователем")
+}
+
+// Names — имена туннелей в порядке создания.
+func (s *Supervisor) Names() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.work))
+	for name := range s.work {
+		out = append(out, name)
+	}
+	return out
+}
+
+func (w *worker) interrupt() {
+	w.mu.Lock()
+	if w.cancel != nil {
+		w.cancel()
+	}
+	w.mu.Unlock()
+}
+
+func (w *worker) setCancel(c context.CancelFunc) {
+	w.mu.Lock()
+	w.cancel = c
+	w.mu.Unlock()
+}
+
+func (w *worker) run(ctx context.Context) {
+	backoff := minBackoff
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if !w.enabled.Load() {
+			w.state.SetStatus(w.spec.Name, clientstate.StatusDisabled, "")
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.wake:
+			}
+			backoff = minBackoff
+			continue
+		}
+
+		sctx, cancel := context.WithCancel(ctx)
+		w.setCancel(cancel)
+		registered, err := w.session(sctx)
+		cancel()
+		w.setCancel(nil)
+
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			var fatal fatalError
+			if errors.As(err, &fatal) {
+				w.enabled.Store(false)
+				w.state.SetStatus(w.spec.Name, clientstate.StatusError, fatal.Error())
+				w.state.AddEvent("fatal", w.spec.Name, fatal.Error())
+				w.logger.Error("туннель остановлен", "name", w.spec.Name, "error", fatal.Error())
+				continue
+			}
+			w.state.SetStatus(w.spec.Name, clientstate.StatusReconnecting, err.Error())
+			w.state.AddEvent("reconnect", w.spec.Name, err.Error())
+			w.logger.Warn("соединение потеряно, переподключаемся", "name", w.spec.Name, "error", err, "backoff", backoff.String())
+		}
+		if registered {
+			backoff = minBackoff
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
+func (w *worker) session(ctx context.Context) (bool, error) {
+	target, err := wsURL(w.opts.Server)
+	if err != nil {
+		return false, fatalError{err}
+	}
+	hc := httpClient(w.opts)
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+w.opts.Token)
+
+	ws, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: hdr})
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return false, fatalError{errors.New("сервер отклонил токен (401)")}
+		}
+		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+			return false, errors.New("слишком много неудачных попыток, подождите минуту")
+		}
+		return false, fmt.Errorf("подключение к %s: %w", target, err)
+	}
+	defer ws.CloseNow()
+
+	nc := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	ys, err := yamux.Client(nc, yamuxConfig())
+	if err != nil {
+		return false, fmt.Errorf("yamux: %w", err)
+	}
+	defer ys.Close()
+
+	go func() {
+		<-ctx.Done()
+		_ = ys.Close()
+	}()
+
+	ctrl, err := ys.OpenStream()
+	if err != nil {
+		return false, fmt.Errorf("control stream: %w", err)
+	}
+	enc := protocol.NewEncoder(ctrl)
+	msg := protocol.Message{
+		V: protocol.Version, Type: protocol.TypeRegister,
+		Name: w.spec.Name, Local: w.spec.Local, HostHeader: w.spec.HostHeader,
+		AllowIPs: w.spec.AllowIPs, ClientVersion: w.opts.Version,
+	}
+	if w.spec.AuthUser != "" {
+		msg.Auth = &protocol.Auth{User: w.spec.AuthUser, Pass: w.spec.AuthPass}
+	}
+	if err := enc.Encode(msg); err != nil {
+		return false, fmt.Errorf("register: %w", err)
+	}
+
+	_ = ctrl.SetReadDeadline(time.Now().Add(registerWait))
+	dec := protocol.NewDecoder(ctrl, wsMessageLimit)
+	reply, err := dec.Decode()
+	_ = ctrl.SetReadDeadline(time.Time{})
+	if err != nil {
+		return false, fmt.Errorf("ответ на register: %w", err)
+	}
+	switch reply.Type {
+	case protocol.TypeError:
+		return false, fatalError{fmt.Errorf("сервер: %s (%s)", reply.Message, reply.Code)}
+	case protocol.TypeRegistered:
+		w.state.SetRegistered(w.spec.Name, reply.URL)
+		w.state.AddEvent("connected", w.spec.Name, reply.Owner)
+		w.logger.Info("туннель поднят", "name", w.spec.Name, "url", reply.URL, "local", w.spec.Local)
+	default:
+		return false, fmt.Errorf("неожиданный ответ сервера: %q", reply.Type)
+	}
+
+	go w.readControl(dec, ys)
+
+	for {
+		stream, err := ys.AcceptStream()
+		if err != nil {
+			return true, nil
+		}
+		go w.forward(stream)
+	}
+}
+
+func (w *worker) readControl(dec *protocol.Decoder, ys *yamux.Session) {
+	for {
+		msg, err := dec.Decode()
+		if err != nil {
+			_ = ys.Close()
+			return
+		}
+		switch msg.Type {
+		case protocol.TypeStats:
+			w.state.SetStats(w.spec.Name, msg)
+		case protocol.TypeRequest:
+			w.state.AddRequest(w.spec.Name, msg)
+		}
+	}
+}
+
+func (w *worker) forward(stream net.Conn) {
+	defer stream.Close()
+	conn, err := dialLocal(w.spec.Local, w.opts.Insecure)
+	if err != nil {
+		writeHTTPError(stream, err)
+		w.logger.Warn("локальный сервис недоступен", "name", w.spec.Name, "local", w.spec.Local, "error", err)
+		return
+	}
+	defer conn.Close()
+
+	errc := make(chan error, 2)
+	go func() {
+		_, err := io.Copy(conn, stream)
+		errc <- err
+	}()
+	go func() {
+		_, err := io.Copy(stream, conn)
+		errc <- err
+	}()
+	<-errc
+	_ = conn.Close()
+	_ = stream.Close()
+	<-errc
+}
+
+func dialLocal(local string, insecure bool) (net.Conn, error) {
+	u, err := url.Parse(local)
+	if err != nil {
+		return nil, err
+	}
+	host := u.Host
+	if u.Port() == "" {
+		if u.Scheme == "https" {
+			host = net.JoinHostPort(u.Hostname(), "443")
+		} else {
+			host = net.JoinHostPort(u.Hostname(), "80")
+		}
+	}
+	d := &net.Dialer{Timeout: dialTimeout}
+	conn, err := d.Dial("tcp", host)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "https" {
+		return conn, nil
+	}
+	tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), InsecureSkipVerify: insecure})
+	_ = tc.SetDeadline(time.Now().Add(dialTimeout))
+	if err := tc.Handshake(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = tc.SetDeadline(time.Time{})
+	return tc, nil
+}
+
+func writeHTTPError(w io.Writer, cause error) {
+	body := "tunnel: локальный сервис недоступен: " + cause.Error() + "\n"
+	fmt.Fprintf(w, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+}
+
+func wsURL(server string) (string, error) {
+	u, err := url.Parse(server)
+	if err != nil {
+		return "", fmt.Errorf("server: %w", err)
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return "", fmt.Errorf("server: неподдерживаемая схема %q", u.Scheme)
+	}
+	u.Path = path.Join(u.Path, "/_tunnel")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+func httpClient(opts Options) *http.Client {
+	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	tr := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         dialer.DialContext,
+		TLSHandshakeTimeout: dialTimeout,
+		ForceAttemptHTTP2:   false,
+		TLSClientConfig:     &tls.Config{NextProtos: []string{"http/1.1"}},
+	}
+	if opts.ServerAddr != "" {
+		addr := opts.ServerAddr
+		tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		}
+	}
+	return &http.Client{Transport: tr}
+}
+
+func yamuxConfig() *yamux.Config {
+	cfg := yamux.DefaultConfig()
+	cfg.EnableKeepAlive = true
+	cfg.KeepAliveInterval = 15 * time.Second
+	cfg.ConnectionWriteTimeout = 30 * time.Second
+	cfg.StreamOpenTimeout = 10 * time.Second
+	cfg.StreamCloseTimeout = 30 * time.Second
+	cfg.LogOutput = io.Discard
+	return cfg
+}
+
+// RandomName — имя туннеля, если пользователь не задал своё.
+func RandomName() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "tunnel"
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
+// RedactToken скрывает токен в логах.
+func RedactToken(t string) string {
+	if len(t) <= 8 {
+		return "***"
+	}
+	return t[:4] + "…" + t[len(t)-4:]
+}
