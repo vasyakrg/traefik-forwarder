@@ -33,7 +33,7 @@ data-стримы открывает сервер.
 | | |
 |---|---|
 | `tfwd` | сервер в контейнере на хосте Traefik |
-| `tfw` | клиент для linux/macOS (amd64/arm64) |
+| `tfw` | клиент для linux/macOS/Windows (amd64/arm64) |
 | `tunnels.<домен>` | админ-UI (форма входа + TOTP, `sec-only-local@file`) |
 | `127.0.0.1:4040` | локальный UI клиента (только свои туннели) |
 
@@ -60,6 +60,24 @@ sudo mv tfw /usr/local/bin/
 
 В терминале откроется TUI: таблица туннелей, живой лог запросов, клавиши `d`/`e`
 (отключить/включить), `o` (открыть URL), `q` (выход).
+
+### Windows
+
+Клиент собирается и для Windows: `tfw_X.Y.Z_windows_amd64.zip` (или `arm64`)
+из [Releases](https://github.com/vasyakrg/traefik-forwarder/releases), внутри —
+`tfw.exe`. Сервер `tfwd` остаётся linux-контейнером, менять его не нужно.
+
+```powershell
+Expand-Archive tfw_X.Y.Z_windows_amd64.zip -DestinationPath $env:USERPROFILE\bin
+$env:Path += ";$env:USERPROFILE\bin"
+tfw --version
+tfw 3000
+```
+
+Пути: конфиг — `%USERPROFILE%\.tfw\config.yaml`, состояние демона и его лог —
+`%LOCALAPPDATA%\tfw`. `tfw daemon --detach` запускает процесс без окна консоли,
+`tfw status` / `tfw stop` работают как обычно; для автозапуска — Планировщик
+заданий (аналог systemd/launchd). `TFW_STATE_DIR` переопределяет путь состояния.
 
 ### Несколько туннелей
 
@@ -271,3 +289,5 @@ task tap               # обновить только формулу tfw в т�
 - Один экземпляр tfwd; имя туннеля глобально.
 - Логи и статистика живут в памяти и обнуляются при рестарте.
 - `tunnels.yml` генерируется автоматически; ручные правки будут перезаписаны.
+- На Windows `tfw stop` завершает процесс принудительно (`TerminateProcess` —
+  SIGTERM там нет); автозапуск — Планировщик заданий, а не systemd/launchd.

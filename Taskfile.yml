@@ -57,17 +57,22 @@ tasks:
       - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/tfw ./cmd/tfw
 
   build:all:
-    desc: Кросс-сборка клиента и сервера в dist/
+    desc: Кросс-сборка клиента (linux/darwin/windows) и сервера (linux) в dist/
     cmds:
       - |
         set -euo pipefail
         mkdir -p dist
-        for os in linux darwin; do
+        for os in linux darwin windows; do
           for arch in amd64 arm64; do
             out="dist/tfw_{{.VERSION}}_${os}_${arch}"
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o "$out" ./cmd/tfw
-            tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
-            rm -f "$out"
+            if [ "$os" = windows ]; then
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o "dist/tfw.exe" ./cmd/tfw
+              ( cd dist && zip -q "$(basename "$out").zip" tfw.exe && rm -f tfw.exe )
+            else
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o "$out" ./cmd/tfw
+              tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
+              rm -f "$out"
+            fi
           done
         done
         for arch in amd64 arm64; do
@@ -76,7 +81,7 @@ tasks:
           tar -C dist -czf "$out.tar.gz" "$(basename "$out")"
           rm -f "$out"
         done
-        ( cd dist && sha256sum *.tar.gz > checksums.txt )
+        ( cd dist && sha256sum *.tar.gz *.zip > checksums.txt )
 
   image:
     desc: Собрать локальный образ

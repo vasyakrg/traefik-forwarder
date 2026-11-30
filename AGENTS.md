@@ -119,6 +119,13 @@ tunnels:
 Проверка: `tfw --version`; затем `tfw 3000` и `curl -f https://<имя>.<домен>/`
 должен отдать ваш локальный сервис.
 
+Windows: в релизе лежит `tfw_X.Y.Z_windows_amd64.zip` (внутри `tfw.exe`) —
+распакуйте и добавьте каталог в `Path`. Конфиг — `%USERPROFILE%\.tfw\config.yaml`,
+состояние и лог демона — `%LOCALAPPDATA%\tfw`, переопределяется `TFW_STATE_DIR`.
+`tfw stop` там завершает процесс через `TerminateProcess`, автозапуск — Планировщик
+заданий. Кросс-сборка: `task build:all` (linux/darwin/windows) и `GOOS=windows`
+проверяется в CI, но вживую на Windows клиент пока не прогоняли.
+
 ---
 
 ## 4. Выкладка сервера tfwd (нужен root на хосте Traefik)

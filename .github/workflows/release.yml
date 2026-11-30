@@ -43,12 +43,17 @@ jobs:
             -X github.com/vasyakrg/traefik-forwarder/internal/buildinfo.Commit=${GITHUB_SHA::8}
             -X github.com/vasyakrg/traefik-forwarder/internal/buildinfo.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist
-          for os in linux darwin; do
+          for os in linux darwin windows; do
             for arch in amd64 arm64; do
               out="tfw_${version}_${os}_${arch}"
-              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "dist/$out" ./cmd/tfw
-              tar -C dist -czf "dist/$out.tar.gz" "$out"
-              rm -f "dist/$out"
+              if [ "$os" = windows ]; then
+                CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "dist/tfw.exe" ./cmd/tfw
+                ( cd dist && zip -q "$out.zip" tfw.exe && rm -f tfw.exe )
+              else
+                CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "dist/$out" ./cmd/tfw
+                tar -C dist -czf "dist/$out.tar.gz" "$out"
+                rm -f "dist/$out"
+              fi
             done
           done
           for arch in amd64 arm64; do
@@ -58,7 +63,7 @@ jobs:
             rm -f "dist/$out"
           done
           tar -czf dist/deploy.tar.gz deploy
-          ( cd dist && sha256sum *.tar.gz > checksums.txt )
+          ( cd dist && sha256sum *.tar.gz *.zip > checksums.txt )
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:

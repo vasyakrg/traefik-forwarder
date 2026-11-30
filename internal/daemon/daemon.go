@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
-	"syscall"
 	"time"
 )
 
@@ -20,10 +20,17 @@ type Info struct {
 	StartedAt string `json:"startedAt"`
 }
 
-// StateDir возвращает каталог состояния (XDG_STATE_HOME/tfw или ~/.local/state/tfw).
+// StateDir возвращает каталог состояния: §TFW_STATE_DIR, затем
+// XDG_STATE_HOME/tfw, %LOCALAPPDATA%\tfw (Windows) или ~/.local/state/tfw.
 func StateDir() (string, error) {
 	if dir := os.Getenv("TFW_STATE_DIR"); dir != "" {
 		return dir, os.MkdirAll(dir, 0o700)
+	}
+	if runtime.GOOS == "windows" {
+		if base := os.Getenv("LOCALAPPDATA"); base != "" {
+			dir := filepath.Join(base, "tfw")
+			return dir, os.MkdirAll(dir, 0o700)
+		}
 	}
 	base := os.Getenv("XDG_STATE_HOME")
 	if base == "" {
@@ -86,10 +93,7 @@ func Remove(path string) { _ = os.Remove(path) }
 
 // Running проверяет, жив ли процесс.
 func Running(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	return syscall.Kill(pid, 0) == nil
+	return alive(pid)
 }
 
 // Detach перезапускает текущий бинарь в фоне (setsid), лог — в logPath.
@@ -109,14 +113,14 @@ func Detach(args []string, logPath string) (int, error) {
 	cmd.Stderr = f
 	cmd.Stdin = nil
 	cmd.Env = append(os.Environ(), "TFW_DETACHED=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detachAttr()
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
 	return cmd.Process.Pid, nil
 }
 
-// Stop отправляет SIGTERM и ждёт завершения.
+// Stop просит процесс завершиться (SIGTERM на Unix, TerminateProcess на Windows) и ждёт.
 func Stop(path string, timeout time.Duration) error {
 	info, err := ReadInfo(path)
 	if err != nil {
@@ -129,8 +133,8 @@ func Stop(path string, timeout time.Duration) error {
 		Remove(path)
 		return fmt.Errorf("процесс %d уже не работает (pidfile удалён)", info.PID)
 	}
-	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil {
-		return fmt.Errorf("SIGTERM %d: %w", info.PID, err)
+	if err := terminate(info.PID); err != nil {
+		return fmt.Errorf("остановка процесса %d: %w", info.PID, err)
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
