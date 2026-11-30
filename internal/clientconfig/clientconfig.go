@@ -42,7 +42,7 @@ type Tunnel struct {
 // Default — значения по умолчанию.
 func Default() Config {
 	return Config{
-		Server: "https://connect.dev.egorovanet.ru",
+		Server: "",
 		UI:     UI{Listen: "127.0.0.1:4040"},
 	}
 }
@@ -80,7 +80,7 @@ func Load(path string, getenv func(string) string) (Config, error) {
 func (c *Config) Validate() error {
 	var errs []error
 	if c.Server == "" {
-		errs = append(errs, errors.New("server: не задан"))
+		errs = append(errs, errors.New("server: не задан (TFW_SERVER, --server-addr или server: в конфиге)"))
 	} else if u, err := url.Parse(c.Server); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, fmt.Errorf("server: %q должен быть http(s)-URL", c.Server))
 	}

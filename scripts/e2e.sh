@@ -6,6 +6,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Кэш Go держим внутри репозитория: ~/go/pkg/mod и ~/Library/Caches/go-build
+# в песочницах бывают недоступны на запись.
+export GOPATH="${GOPATH:-$ROOT/.gopath}"
+export GOMODCACHE="${GOMODCACHE:-$ROOT/.gomodcache}"
+export GOCACHE="${GOCACHE:-$ROOT/.cache/go-build}"
+export CGO_ENABLED=0
+
 TMP="$(mktemp -d)"
 cleanup() {
   [ -n "${PID_SRV:-}" ] && kill "$PID_SRV" 2>/dev/null || true
@@ -15,6 +22,13 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+
+for port in 18080 18081 18090; do
+  if lsof -nP -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "порт $port занят — остановите старый процесс (lsof -i tcp:$port)" >&2
+    exit 1
+  fi
+done
 
 go build -o "$TMP/tfwd" ./cmd/tfwd
 go build -o "$TMP/tfw" ./cmd/tfw
@@ -56,12 +70,18 @@ http_code() { curl -sS -o /dev/null -w '%{http_code}' -H "Host: $1" "http://127.
 
 "$TMP/tfw" --config "$TMP/tfw.yaml" --server-addr 127.0.0.1:18080 --no-tui >"$TMP/tfw.log" 2>&1 &
 PID_CLI=$!
-sleep 2
+
+# ждём готовности туннеля вместо фиксированного sleep
+code=""
+for _ in $(seq 1 40); do
+  code="$(http_code demo.test.local / 2>/dev/null || true)"
+  [ "$code" = "200" ] && break
+  sleep 0.25
+done
 
 echo "--- tunnels.yml ---"
-cat "$TMP/tunnels.yml"
+cat "$TMP/tunnels.yml" 2>/dev/null || true
 
-code="$(http_code demo.test.local /)"
 echo "GET demo.test.local -> $code"
 [ "$code" = "200" ] || { echo "FAIL: ожидался 200"; cat "$TMP/tfwd.log" "$TMP/tfw.log"; exit 1; }
 

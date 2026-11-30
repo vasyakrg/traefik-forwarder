@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Шаблон: рендерится scripts/render-deploy.sh из .env (TFW_PLIST_LABEL, TFW_CONFIG_PATH). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>ru.realmanual.tfw</string>
+  <string>@@TFW_PLIST_LABEL@@</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/tfw</string>
@@ -13,7 +14,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>TFW_CONFIG</key>
-    <string>/Users/CHANGE_ME/.config/tfw/config.yaml</string>
+    <string>@@TFW_CONFIG_PATH@@</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

@@ -6,5 +6,7 @@
 secrets/
 .env
 .env.*
+!.env.example
+deploy/rendered/
 *.log
 .DS_Store

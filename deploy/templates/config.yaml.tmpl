@@ -1,8 +1,9 @@
 # Конфиг tfwd. Секреты — только в env/файлах, здесь их нет.
-domain: dev.egorovanet.ru
+# Шаблон: рендерится scripts/render-deploy.sh из .env.
+domain: @@TFW_DOMAIN@@
 publicHosts:
-  connect: connect.dev.egorovanet.ru   # публичный WS-эндпоинт клиентов
-  ui: tunnels.dev.egorovanet.ru        # админ-UI (закрыт sec-only-local в Traefik)
+  connect: @@TFW_CONNECT_HOST@@  # публичный WS-эндпоинт клиентов
+  ui: @@TFW_UI_HOST@@  # админ-UI (закрыт sec-only-local в Traefik)
 
 listen: ":8080"
 

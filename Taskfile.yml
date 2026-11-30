@@ -86,6 +86,11 @@ tasks:
     cmds:
       - ./scripts/e2e.sh
 
+  render:
+    desc: Отрендерить deploy-шаблоны из .env в deploy/rendered
+    cmds:
+      - ./scripts/render-deploy.sh
+
   version:
     desc: Текущая версия
     cmds:

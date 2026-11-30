@@ -1,29 +1,30 @@
-# Статические роутеры tfw. Кладётся в /srv/traefik/dynamic/.
+# Статические роутеры tfw. Шаблон: рендерится scripts/render-deploy.sh из .env
+# в deploy/rendered/tunnel-static.yml и кладётся в каталог dynamic/ Traefik.
 # Управляется вручную; traefik-manager этот файл не редактирует.
 http:
   routers:
     tfw-connect:                     # публичный: сюда подключаются клиенты
-      rule: "Host(`connect.dev.egorovanet.ru`)"
+      rule: "Host(`@@TFW_CONNECT_HOST@@`)"
       entryPoints: [websecure]
       priority: 1000
       service: "tfw-server@file"
       tls: {}
     tfw-ui:                          # админ-UI: только из сетей sec-only-local
-      rule: "Host(`tunnels.dev.egorovanet.ru`)"
+      rule: "Host(`@@TFW_UI_HOST@@`)"
       entryPoints: [websecure]
       priority: 1000
       service: "tfw-server@file"
       middlewares: [sec-only-local@file]
       tls: {}
-    tfw-apex:                        # dev.egorovanet.ru → админ-UI
-      rule: "Host(`dev.egorovanet.ru`)"
+    tfw-apex:                        # @@TFW_APEX_HOST@@ → админ-UI
+      rule: "Host(`@@TFW_APEX_HOST@@`)"
       entryPoints: [websecure]
       priority: 1000
       service: "tfw-server@file"
       middlewares: [tfw-apex-redirect]
       tls: {}
     tfw-catchall:                    # туннели; страховка, если tunnels.yml отстал
-      rule: 'HostRegexp(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\.dev\.egorovanet\.ru$`)'
+      rule: 'HostRegexp(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\.@@TFW_DOMAIN_RE@@$`)'
       entryPoints: [websecure]
       priority: 1
       service: "tfw-server@file"
@@ -37,6 +38,6 @@ http:
   middlewares:
     tfw-apex-redirect:
       redirectRegex:
-        regex: "^https://dev\\.egorovanet\\.ru/?(.*)"
-        replacement: "https://tunnels.dev.egorovanet.ru/${1}"
+        regex: "^https://@@TFW_DOMAIN_RE@@/?(.*)"
+        replacement: "https://@@TFW_UI_HOST@@/${1}"
         permanent: true

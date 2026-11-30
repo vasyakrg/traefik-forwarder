@@ -1,10 +1,11 @@
-# Добавить в /srv/traefik/docker-compose.yml:
+# Добавить в docker-compose.yml стека Traefik:
 #   services.tfwd
 #   secrets.tfwd_tokens, secrets.tfwd_ui_users
-# Образ ставится по digest после первого docker pull.
+# Шаблон: рендерится scripts/render-deploy.sh из .env.
+# Образ лучше ставить по digest после первого docker pull (см. runbook).
 services:
   tfwd:
-    image: ghcr.io/vasyakrg/traefik-forwarder:v0.1.0@sha256:<digest>
+    image: @@TFW_IMAGE@@:@@TFW_VERSION@@
     container_name: tfwd
     restart: unless-stopped
     command: ["-config", "/etc/tfwd/config.yaml"]

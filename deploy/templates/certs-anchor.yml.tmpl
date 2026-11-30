@@ -1,0 +1,13 @@
+# Фрагмент для dynamic/certs.yml — добавить в существующий http.routers.
+# Выпускает wildcard на второй уровень: *.example.com НЕ покрывает *.dev.example.com,
+# поэтому для базы @@TFW_DOMAIN@@ нужен отдельный домен-якорь.
+# После правки Traefik перечитает файл сам (file provider, watch: true); рестарт не нужен.
+acme-anchor-@@TFW_DOMAIN_SLUG@@:
+  rule: "Host(`acme-anchor-@@TFW_DOMAIN_SLUG@@.invalid`)"
+  entryPoints: [websecure]
+  service: noop@internal
+  tls:
+    certResolver: @@TFW_ACME_RESOLVER@@
+    domains:
+      - main: "@@TFW_DOMAIN@@"
+        sans: ["*.@@TFW_DOMAIN@@"]

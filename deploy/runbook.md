@@ -1,115 +1,144 @@
-# Runbook: tfwd на хосте Traefik (192.168.8.5, /srv/traefik)
+# Runbook: выкладка tfwd на хост Traefik
 
-Все шаги выполняются по SSH из VPN. Порядок важен: сертификат должен выпуститься
-до первого подключения клиента.
+Все конкретные значения (домен, имена, IP хоста, владелец токена) живут в
+локальном `.env` — в репозитории их нет. Шаблоны в `deploy/templates`
+рендерятся скриптом `scripts/render-deploy.sh`.
+
+```bash
+cp .env.example .env      # заполнить TFW_DOMAIN, TFW_HOST, TFW_PUBLIC_IP, TFW_OWNER
+set -a; . ./.env; set +a
+```
+
+Дальше `$TFW_HOST` — SSH-хост, `$TFW_STACK_DIR` — каталог стека Traefik
+(по умолчанию `/srv/traefik`), `$TFW_DOMAIN` — база туннелей.
+
+Порядок важен: сертификат должен выпуститься до первого подключения клиента.
 
 ## 0. Предусловия
 
-- DNS `*.dev.egorovanet.ru` уже указывает на публичный IP (проверено).
-- Зона `egorovanet.ru` есть в Selectel (DNS-01 для le).
-- Образ опубликован: `ghcr.io/vasyakrg/traefik-forwarder:vX.Y.Z`.
-- Доступ к `/srv/traefik` (docker compose, файлы dynamic/, секреты).
+- DNS `*.$TFW_DOMAIN` и `$TFW_DOMAIN` указывают на публичный IP хоста.
+- Зона `$TFW_DOMAIN` обслуживается DNS-провайдером, у Traefik есть резолвер
+  `$TFW_ACME_RESOLVER` с DNS-01 (иначе wildcard не выпустится).
+- Образ опубликован: `$TFW_IMAGE:vX.Y.Z` (CI публикует на каждый тег).
+- Доступ по SSH к `$TFW_HOST` и к `$TFW_STACK_DIR` (docker compose, `dynamic/`, секреты).
 
 ## 1. Бэкап
 
-`<`bash
-cp -a /srv/traefik /root/traefik-backup-$(date +%F)
-cd /srv/traefik
-`<`
+```bash
+ssh root@$TFW_HOST "cp -a $TFW_STACK_DIR $TFW_STACK_DIR.bak-\$(date +%F) && ls -d $TFW_STACK_DIR.bak-*"
+```
 
-## 2. Якорь сертификата
+## 2. Отрендерить файлы
 
-Добавить в существующий `http.routers` файла `dynamic/certs.yml` содержимое
-`deploy/dynamic/certs-anchor.yml` (ключ `acme-anchor-dev-egorovanet-ru`).
-Traefik перечитает файл сам.
+Локально (или на хосте) из корня репозитория:
 
-Проверка через 1–3 минуты:
+```bash
+task render            # → deploy/rendered/{tunnel-static,certs-anchor,config,compose-fragment}.yml
+ls deploy/rendered
+```
 
-`<`bash
-openssl s_client -connect 90.189.172.23:443 -servername connect.dev.egorovanet.ru </dev/null 2>/dev/null \
+Если `.env` лежит прямо в каталоге стека, тот же скрипт возьмёт его:
+`TFW_ENV_FILE=$TFW_STACK_DIR/.env ./scripts/render-deploy.sh`.
+
+## 3. Якорь сертификата
+
+Добавить содержимое `deploy/rendered/certs-anchor.yml` в существующий блок
+`http.routers` файла `dynamic/certs.yml`. Traefik перечитает файл сам
+(file provider, `watch: true`), рестарт не нужен.
+
+Проверка через 1–3 минуты (снаружи, без VPN):
+
+```bash
+openssl s_client -connect "$TFW_PUBLIC_IP:443" -servername "connect.$TFW_DOMAIN" </dev/null 2>/dev/null \
   | openssl x509 -noout -subject -ext subjectAltName
-# ожидается DNS:*.dev.egorovanet.ru
-`<`
+# ожидается DNS:*.$TFW_DOMAIN
+```
 
-## 3. Статические роутеры и пустой tunnels.yml
+## 4. Статические роутеры, конфиг и секреты
 
-`<`bash
-install -m 0644 deploy/dynamic/tunnel-static.yml /srv/traefik/dynamic/tunnel-static.yml
-[ -f /srv/traefik/dynamic/tunnels.yml ] || printf 'http:\n  routers: {}\n' > /srv/traefik/dynamic/tunnels.yml
-mkdir -p /srv/traefik/tfwd
-install -m 0644 deploy/config.example.yaml /srv/traefik/tfwd/config.yaml
-# отредактировать config.yaml: domain, publicHosts, пути
-`<`
+Проще всего — идемпотентным скриптом на хосте (нужен root: он делает `chown`):
 
-## 4. Секреты
+```bash
+scp .env root@$TFW_HOST:$TFW_STACK_DIR/.env
+scp -r deploy scripts root@$TFW_HOST:/root/tfw-src/
+ssh root@$TFW_HOST "/root/tfw-src/scripts/deploy-host.sh $TFW_STACK_DIR"
+```
 
-`<`bash
+Скрипт кладёт `dynamic/tunnel-static.yml`, создаёт пустой `dynamic/tunnels.yml`,
+`tfwd/config.yaml` и секреты `tfwd_tokens`/`tfwd_ui_users` (если их ещё нет),
+делает `chown 65532:65532 dynamic` и печатает токен и пароль администратора.
+
+Вручную то же самое:
+
+```bash
+install -m 0644 deploy/rendered/tunnel-static.yml $TFW_STACK_DIR/dynamic/tunnel-static.yml
+[ -f $TFW_STACK_DIR/dynamic/tunnels.yml ] || printf 'http:\n  routers: {}\n' > $TFW_STACK_DIR/dynamic/tunnels.yml
+install -m 0644 deploy/rendered/config.yaml $TFW_STACK_DIR/tfwd/config.yaml
+
 umask 077
-mkdir -p /srv/traefik/secrets
-# токены клиентов (YAML)
-cat > /srv/traefik/secrets/tfwd_tokens <<'EOF'
+mkdir -p $TFW_STACK_DIR/secrets
+cat > $TFW_STACK_DIR/secrets/tfwd_tokens <<EOF
 tokens:
-  - owner: vasyansk
-    token: "<64 hex>"
+  - owner: $TFW_OWNER
+    token: "\$(openssl rand -hex 32)"
 EOF
-# пользователи админ-UI, одна строка; ':' и ',' в паролях запрещены
-printf '%s' 'admin:<пароль>,vasya:<пароль>' > /srv/traefik/secrets/tfwd_ui_users
-`<`
+printf '%s' 'admin:<пароль>,<логин>:<пароль>' > $TFW_STACK_DIR/secrets/tfwd_ui_users
+```
 
-Сгенерировать токен: `openssl rand -hex 32`.
+В `tfwd_ui_users` одна строка, пары `логин:пароль` через запятую; `:` и `,`
+внутри пароля запрещены.
 
 ## 5. Права на dynamic
 
 Non-root контейнер (uid 65532) должен уметь писать `tunnels.yml`:
 
-`<`bash
-chown 65532:65532 /srv/traefik/dynamic
-`<`
+```bash
+chown 65532:65532 $TFW_STACK_DIR/dynamic
+```
 
 Traefik и traefik-manager работают от root, поэтому смена владельца каталога им не мешает.
 
 ## 6. Образ и compose
 
-`<`bash
-docker pull ghcr.io/vasyakrg/traefik-forwarder:vX.Y.Z
-docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/vasyakrg/traefik-forwarder:vX.Y.Z
-`<`
+```bash
+docker pull $TFW_IMAGE:vX.Y.Z
+docker inspect --format '{{index .RepoDigests 0}}' $TFW_IMAGE:vX.Y.Z
+```
 
 Если пакет приватный:
 
-`<`bash
-docker login ghcr.io -u vasyakrg --password-stdin   # PAT с read:packages
-`<`
+```bash
+docker login ghcr.io -u <github-логин> --password-stdin   # PAT с read:packages
+```
 
-Добавить в `/srv/traefik/docker-compose.yml` сервис `tfwd` и два секрета из
-`deploy/compose-fragment.yml`, подставив digest.
+Добавить в `$TFW_STACK_DIR/docker-compose.yml` сервис `tfwd` и оба секрета из
+`deploy/rendered/compose-fragment.yml`, подставив digest.
 
 ## 7. Запуск и проверка
 
-`<`bash
-docker compose up -d tfwd
-docker compose logs -f tfwd
+```bash
+ssh root@$TFW_HOST "cd $TFW_STACK_DIR && docker compose up -d tfwd && docker compose logs -f tfwd"
 docker compose exec tfwd /tfwd -healthcheck
-`<`
+```
 
 Проверки:
 
-`<`bash
+```bash
 # админ-UI: без пароля 401, с паролем 200 (только из сетей sec-only-local)
-curl -sS -o /dev/null -w '%{http_code}\n' https://tunnels.dev.egorovanet.ru/
-curl -sS -u admin:<пароль> https://tunnels.dev.egorovanet.ru/api/stats
+curl -sS -o /dev/null -w '%{http_code}\n' "https://tunnels.$TFW_DOMAIN/"
+curl -sS -u admin:<пароль> "https://tunnels.$TFW_DOMAIN/api/stats"
 
 # временный роутер туннеля (после подключения клиента)
 docker compose exec traefik wget -qO- http://127.0.0.1:8081/api/http/routers | grep tfw-tunnel
-`<`
+```
 
 ## 8. Откат
 
-`<`bash
+```bash
 docker compose stop tfwd
-rm -f /srv/traefik/dynamic/tunnel-static.yml /srv/traefik/dynamic/tunnels.yml
+rm -f $TFW_STACK_DIR/dynamic/tunnel-static.yml $TFW_STACK_DIR/dynamic/tunnels.yml
 # якорь можно оставить: сертификат уже выпущен
-`<`
+```
 
 ## Замечания
 
@@ -117,3 +146,4 @@ rm -f /srv/traefik/dynamic/tunnel-static.yml /srv/traefik/dynamic/tunnels.yml
 - При ошибке записи `tunnels.yml` туннели продолжают работать через catch-all;
   причина видна в `/healthz` и баннером в админ-UI.
 - `dynamic/tunnels.yml` генерируется автоматически — не редактировать.
+- `dynamic/` читает file provider Traefik; имя `tunnels.yml` проверяется кодом tfwd.
