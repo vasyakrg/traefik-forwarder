@@ -9,9 +9,7 @@ package ui
 import (
 	"crypto/subtle"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"html/template"
 	"io/fs"
 	"net"
@@ -21,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	qrcode "github.com/skip2/go-qrcode"
 
 	"github.com/vasyakrg/traefik-forwarder/internal/auth"
 	"github.com/vasyakrg/traefik-forwarder/internal/config"
@@ -71,7 +67,7 @@ type UI struct {
 	tokens    *auth.Store
 	tokenFile string
 	users     *uiusers.Store
-	credsMu   sync.Mutex // сериализует правки токенов и учёток
+	credsMu   sync.Mutex // сериализует правки токенов
 }
 
 // New создаёт UI.
@@ -116,13 +112,7 @@ func New(d Deps) *UI {
 	u.mux.HandleFunc("POST /api/tokens/{owner}/rotate", u.rotateToken)
 	u.mux.HandleFunc("DELETE /api/tokens/{owner}", u.deleteToken)
 
-	// Учётки админки.
-	u.mux.HandleFunc("GET /api/users", u.listUsers)
-	u.mux.HandleFunc("POST /api/users", u.createUser)
-	u.mux.HandleFunc("POST /api/users/{name}/password", u.setUserPassword)
-	u.mux.HandleFunc("POST /api/users/{name}/totp", u.resetUserTOTP)
-	u.mux.HandleFunc("DELETE /api/users/{name}", u.deleteUser)
-
+	u.mux.HandleFunc("/favicon.ico", u.favicon)
 	u.mux.Handle("/static/", http.StripPrefix("/static/", u.files))
 	return u
 }
@@ -137,7 +127,7 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/logout":
 		u.handleLogout(w, r)
 		return
-	case strings.HasPrefix(path, "/static/"):
+	case path == "/favicon.ico", strings.HasPrefix(path, "/static/"):
 		u.mux.ServeHTTP(w, r)
 		return
 	}
@@ -352,6 +342,18 @@ func (u *UI) index(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// favicon отдаётся браузеру до входа: страницы входа и панели используют один значок.
+func (u *UI) favicon(w http.ResponseWriter, r *http.Request) {
+	data, err := assets.ReadFile("assets/favicon.ico")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
 type sessionResponse struct {
 	User      string `json:"user"`
 	ExpiresAt string `json:"expiresAt"`
@@ -443,22 +445,20 @@ type statsResponse struct {
 	LastConfigWrite string         `json:"lastConfigWrite,omitempty"`
 	Domain          string         `json:"domain"`
 	TwoFactor       bool           `json:"twoFactor"`
-	UsersReadOnly   bool           `json:"usersReadOnly"`
 }
 
 func (u *UI) stats(w http.ResponseWriter, _ *http.Request) {
 	lastWrite, lastErr := u.deps.Writer.State()
 	resp := statsResponse{
-		Stats:         u.deps.Log.GlobalStats(),
-		UptimeSec:     int(time.Since(u.deps.Started).Seconds()),
-		Tunnels:       u.deps.Registry.Count(),
-		Users:         len(u.users.List()),
-		Version:       u.deps.Version,
-		Dropped:       u.deps.Dropped(),
-		ConfigError:   lastErr,
-		Domain:        u.deps.Config.Domain,
-		TwoFactor:     u.deps.Config.UI.RequireTwoFactor,
-		UsersReadOnly: u.users.ReadOnly(),
+		Stats:       u.deps.Log.GlobalStats(),
+		UptimeSec:   int(time.Since(u.deps.Started).Seconds()),
+		Tunnels:     u.deps.Registry.Count(),
+		Users:       len(u.users.List()),
+		Version:     u.deps.Version,
+		Dropped:     u.deps.Dropped(),
+		ConfigError: lastErr,
+		Domain:      u.deps.Config.Domain,
+		TwoFactor:   u.deps.Config.UI.RequireTwoFactor,
 	}
 	if !lastWrite.IsZero() {
 		resp.LastConfigWrite = lastWrite.UTC().Format(time.RFC3339)
@@ -691,111 +691,6 @@ func (u *UI) kick(owner string) []string {
 	return u.deps.KickOwner(owner)
 }
 
-// --- Учётки админки ---------------------------------------------------------
-
-type userView struct {
-	Name      string `json:"name"`
-	TwoFactor bool   `json:"twoFactor"`
-}
-
-func (u *UI) listUsers(w http.ResponseWriter, _ *http.Request) {
-	entries := u.users.List()
-	out := make([]userView, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, userView{Name: e.Name, TwoFactor: e.TOTP != ""})
-	}
-	writeJSON(w, map[string]any{"users": out, "readonly": u.users.ReadOnly()})
-}
-
-type userInput struct {
-	Name     string `json:"name"`
-	Password string `json:"password"`
-}
-
-func (u *UI) createUser(w http.ResponseWriter, r *http.Request) {
-	var in userInput
-	if !readJSONBody(w, r, &in) {
-		return
-	}
-	name := strings.ToLower(strings.TrimSpace(in.Name))
-	u.credsMu.Lock()
-	entry, err := u.users.Create(name, in.Password)
-	u.credsMu.Unlock()
-	if err != nil {
-		writeAccessError(w, err)
-		return
-	}
-	u.deps.Log.AddEvent(recorder.Event{Kind: "user_created", Message: name})
-	writeJSONStatus(w, http.StatusCreated, secretResponse(entry))
-}
-
-func (u *UI) setUserPassword(w http.ResponseWriter, r *http.Request) {
-	var in userInput
-	if !readJSONBody(w, r, &in) {
-		return
-	}
-	name := strings.TrimSpace(r.PathValue("name"))
-	u.credsMu.Lock()
-	err := u.users.SetPassword(name, in.Password)
-	u.credsMu.Unlock()
-	if err != nil {
-		writeAccessError(w, err)
-		return
-	}
-	u.deps.Log.AddEvent(recorder.Event{Kind: "user_password", Message: name})
-	writeJSON(w, map[string]any{"name": name})
-}
-
-func (u *UI) resetUserTOTP(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimSpace(r.PathValue("name"))
-	u.credsMu.Lock()
-	entry, err := u.users.ResetTOTP(name)
-	u.credsMu.Unlock()
-	if err != nil {
-		writeAccessError(w, err)
-		return
-	}
-	u.deps.Log.AddEvent(recorder.Event{Kind: "user_totp_reset", Message: name})
-	writeJSON(w, secretResponse(entry))
-}
-
-func (u *UI) deleteUser(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimSpace(r.PathValue("name"))
-	u.credsMu.Lock()
-	err := u.users.Delete(name)
-	u.credsMu.Unlock()
-	if err != nil {
-		writeAccessError(w, err)
-		return
-	}
-	dropped := u.sessions.dropUser(name)
-	u.deps.Log.AddEvent(recorder.Event{Kind: "user_deleted", Message: name})
-	writeJSON(w, map[string]any{"name": name, "sessions": dropped})
-}
-
-// secretResponse отдаёт одноразовые секреты (TOTP) и QR для приложения.
-func secretResponse(e uiusers.Entry) map[string]any {
-	uri := totp.URI("tfw admin", e.Name, e.TOTP)
-	return map[string]any{
-		"name":       e.Name,
-		"totpSecret": e.TOTP,
-		"otpauth":    uri,
-		"qr":         qrDataURL(uri),
-	}
-}
-
-func qrDataURL(uri string) string {
-	qr, err := qrcode.New(uri, qrcode.Medium)
-	if err != nil {
-		return ""
-	}
-	png, err := qr.PNG(240)
-	if err != nil {
-		return ""
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-}
-
 func readJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
 	dec := json.NewDecoder(r.Body)
@@ -805,17 +700,6 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
-}
-
-func writeAccessError(w http.ResponseWriter, err error) {
-	status := http.StatusBadRequest
-	switch {
-	case errors.Is(err, uiusers.ErrReadOnly), errors.Is(err, uiusers.ErrLastUser), errors.Is(err, uiusers.ErrExists):
-		status = http.StatusConflict
-	case errors.Is(err, uiusers.ErrNotFound):
-		status = http.StatusNotFound
-	}
-	writeJSONStatus(w, status, map[string]string{"error": err.Error()})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

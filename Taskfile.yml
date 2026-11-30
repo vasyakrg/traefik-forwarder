@@ -31,15 +31,17 @@ tasks:
     cmds:
       - go vet ./...
 
+  # gofmt ходит только по своему коду: .gomodcache лежит внутри репозитория,
+  # и «gofmt -l .» иначе проверяет (и правит!) чужие модули.
   fmt:
     desc: Форматирование
     cmds:
-      - gofmt -l -w .
+      - gofmt -l -w ./cmd ./internal
 
   fmt:check:
     desc: Проверка форматирования
     cmds:
-      - 'test -z "$(gofmt -l .)" || { echo "не отформатированы:"; gofmt -l .; exit 1; }'
+      - 'out=$(gofmt -l ./cmd ./internal); test -z "$out" || { echo "не отформатированы:"; echo "$out"; exit 1; }'
 
   lint:
     desc: vet + fmt:check + shellcheck

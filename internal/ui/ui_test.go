@@ -360,64 +360,62 @@ func TestTokenCRUD(t *testing.T) {
 	}
 }
 
-func TestUserCRUD(t *testing.T) {
+func TestAdminUsersAreServerSide(t *testing.T) {
+	// Учётки админки живут в файлах на сервере: из панели их не создать и не удалить.
 	ts := httptest.NewServer(newUI(t, nil))
 	defer ts.Close()
 	admin := newClient(t)
 	csrf := login(t, admin, ts.URL, userA, passA, secA)
 
-	status, body := callJSON(t, admin, "POST", ts.URL+"/api/users", csrf, map[string]any{"name": "carol", "password": "secret123"})
-	if status != http.StatusCreated {
-		t.Fatalf("создание пользователя: %d %s", status, body)
+	cases := []struct{ method, path string }{
+		{"GET", "/api/users"},
+		{"POST", "/api/users"},
+		{"POST", "/api/users/" + userB + "/password"},
+		{"POST", "/api/users/" + userB + "/totp"},
+		{"DELETE", "/api/users/" + userB},
 	}
-	var created struct {
-		TOTPSecret string `json:"totpSecret"`
-		OTPAuth    string `json:"otpauth"`
-		QR         string `json:"qr"`
+	for _, c := range cases {
+		status, body := callJSON(t, admin, c.method, ts.URL+c.path, csrf, map[string]any{})
+		if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s: %d %s (ожидался 404)", c.method, c.path, status, body)
+		}
 	}
-	if err := json.Unmarshal([]byte(body), &created); err != nil {
-		t.Fatal(err)
-	}
-	if created.TOTPSecret == "" || !strings.HasPrefix(created.OTPAuth, "otpauth://totp/") || !strings.HasPrefix(created.QR, "data:image/png;base64,") {
-		t.Fatalf("секрет/QR: %s", body)
-	}
+}
 
-	carol := newClient(t)
-	login(t, carol, ts.URL, "carol", "secret123", created.TOTPSecret)
+func TestIndexHasTabs(t *testing.T) {
+	ts := httptest.NewServer(newUI(t, nil))
+	defer ts.Close()
+	c := newClient(t)
+	login(t, c, ts.URL, userA, passA, secA)
 
-	if status, body := callJSON(t, admin, "POST", ts.URL+"/api/users/carol/password", csrf, map[string]any{"password": "newsecret1"}); status != http.StatusOK {
-		t.Fatalf("смена пароля: %d %s", status, body)
-	}
-	carol2 := newClient(t)
-	login(t, carol2, ts.URL, "carol", "newsecret1", created.TOTPSecret)
-
-	status, body = callJSON(t, admin, "POST", ts.URL+"/api/users/carol/totp", csrf, nil)
+	status, _, body := request(t, c, "GET", ts.URL+"/", nil)
 	if status != http.StatusOK {
-		t.Fatalf("сброс TOTP: %d %s", status, body)
+		t.Fatalf("index: %d", status)
 	}
-	var rotated struct {
-		TOTPSecret string `json:"totpSecret"`
+	for _, want := range []string{"role=\"tablist\"", "data-tab=\"tunnels\"", "data-tab=\"access\"", "data-tab=\"requests\"", "data-tab=\"events\""} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("в разметке нет %s", want)
+		}
 	}
-	if err := json.Unmarshal([]byte(body), &rotated); err != nil {
-		t.Fatal(err)
+	if strings.Contains(body, "user-create") {
+		t.Fatal("форма управления учётками осталась в разметке")
 	}
-	carol3 := newClient(t)
-	if status, _, _ := request(t, carol3, "POST", ts.URL+"/login", url.Values{"user": {"carol"}, "pass": {"newsecret1"}, "code": {code(t, created.TOTPSecret)}}); status != http.StatusUnauthorized {
-		t.Fatalf("старый TOTP принят: %d", status)
-	}
-	login(t, carol3, ts.URL, "carol", "newsecret1", rotated.TOTPSecret)
+}
 
-	if status, body := callJSON(t, admin, "DELETE", ts.URL+"/api/users/carol", csrf, nil); status != http.StatusOK {
-		t.Fatalf("удаление: %d %s", status, body)
+func TestFaviconServedWithoutLogin(t *testing.T) {
+	ts := httptest.NewServer(newUI(t, nil))
+	defer ts.Close()
+	c := newClient(t)
+
+	status, hdr, body := request(t, c, "GET", ts.URL+"/favicon.ico", nil)
+	if status != http.StatusOK {
+		t.Fatalf("favicon: %d", status)
 	}
-	if status, _, _ := request(t, carol3, "GET", ts.URL+"/api/stats", nil); status != http.StatusUnauthorized {
-		t.Fatalf("сессия удалённого жива: %d", status)
+	if ct := hdr.Get("Content-Type"); ct != "image/x-icon" {
+		t.Fatalf("favicon content-type: %q", ct)
 	}
-	if status, body := callJSON(t, admin, "DELETE", ts.URL+"/api/users/"+userB, csrf, nil); status != http.StatusOK {
-		t.Fatalf("удаление b: %d %s", status, body)
-	}
-	if status, body := callJSON(t, admin, "DELETE", ts.URL+"/api/users/"+userA, csrf, nil); status != http.StatusConflict {
-		t.Fatalf("удаление последнего: %d %s", status, body)
+	if !strings.HasPrefix(body, "\x00\x00\x01\x00") {
+		t.Fatal("favicon: не ICO")
 	}
 }
 

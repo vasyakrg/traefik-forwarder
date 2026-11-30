@@ -1,10 +1,12 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const TABS = ["tunnels", "access", "requests", "events"];
   let sinceRequests = 0;
   let sinceEvents = 0;
   let lastSeq = 0;
   let csrf = "";
+  let currentTab = "tunnels";
   const maxRows = 400;
 
   const fmtBytes = (n) => {
@@ -47,6 +49,55 @@
   function clearOpError() {
     $("op-error").classList.add("hidden");
   }
+
+  // --- вкладки ---------------------------------------------------------------
+
+  const tabButtons = Array.from(document.querySelectorAll("[data-tab]"));
+  const tabPanels = Array.from(document.querySelectorAll("[data-panel]"));
+
+  function tabFromHash() {
+    const h = window.location.hash.replace(/^#/, "");
+    return TABS.indexOf(h) >= 0 ? h : "tunnels";
+  }
+
+  function paintTab(tab) {
+    currentTab = tab;
+    for (const b of tabButtons) {
+      const on = b.dataset.tab === tab;
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    }
+    for (const p of tabPanels) p.hidden = p.dataset.panel !== tab;
+  }
+
+  function selectTab(tab, focus) {
+    paintTab(tab);
+    // hash без прыжка: элементов с такими id нет, но replaceState чище для истории
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", "#" + tab);
+    }
+    if (focus) {
+      const on = tabButtons.find((b) => b.dataset.tab === tab);
+      if (on) on.focus();
+    }
+    refresh();
+  }
+
+  for (const b of tabButtons) {
+    b.addEventListener("click", () => selectTab(b.dataset.tab, false));
+    b.addEventListener("keydown", (ev) => {
+      const step = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      ev.preventDefault();
+      let i = TABS.indexOf(b.dataset.tab) + step;
+      i = (i + TABS.length) % TABS.length;
+      selectTab(TABS[i], true);
+    });
+  }
+  window.addEventListener("hashchange", () => {
+    const tab = tabFromHash();
+    if (tab !== currentTab) selectTab(tab, false);
+  });
 
   // Единая точка запросов: CSRF для изменяющих методов, редирект на вход по 401.
   async function api(url, opts) {
@@ -108,35 +159,12 @@
     box.append(el("div", "muted", "На ноутбуке: export TFW_TOKEN=" + token + " && tfw 3000"));
   }
 
-  function showUserSecret(d) {
-    const box = $("user-out");
-    box.className = "secret";
-    box.innerHTML = "";
-    box.append(el("div", "secret-title", "Секрет TOTP для «" + d.name + "» (показывается один раз)"));
-    box.append(el("code", "secret-value", d.totpSecret));
-    const row = el("div", "secret-actions");
-    row.append(copyButton(d.totpSecret));
-    if (d.otpauth) {
-      const a = el("a", "otpauth", "otpauth-ссылка");
-      a.href = d.otpauth;
-      row.append(a);
-      row.append(copyButton(d.otpauth, "копировать ссылку"));
-    }
-    box.append(row);
-    if (d.qr) {
-      const img = el("img", "qr");
-      img.src = d.qr;
-      img.alt = "QR для authenticator";
-      box.append(img);
-    }
-    box.append(el("div", "muted", "Добавьте в 1Password/authenticator: TOTP, SHA1, 6 цифр, 30 секунд."));
-  }
-
   async function loadStats() {
     const r = await api("/api/stats");
     if (!r.ok) throw new Error("stats " + r.status);
     const s = await r.json();
     $("version").textContent = "v" + s.version;
+    $("no-2fa").classList.toggle("hidden", !!s.twoFactor);
     $("counters").innerHTML = "";
     const add = (label, value) => {
       const d = el("div");
@@ -146,7 +174,7 @@
     };
     add("uptime", Math.floor(s.uptimeSec / 60) + "м");
     add("туннелей", s.tunnels);
-    add("клиентов", s.users);
+    add("админов", s.users);
     add("запросов", s.stats.requests);
     add("ошибок", s.stats.status4xx + s.stats.status5xx);
     add("байт ↓", fmtBytes(s.stats.bytesOut));
@@ -219,19 +247,24 @@
     tbody.innerHTML = "";
     for (const t of data.tokens) {
       const tr = el("tr");
-      tr.append(el("td", null, t.owner));
+      tr.append(el("td", "owner", t.owner));
       tr.append(el("td", "num", t.maxTunnels ? String(t.maxTunnels) : "общий"));
-      const cell = el("td", "chips");
+      // div внутри td: display:flex на самом td ломает раскладку таблицы
+      const cell = el("td");
+      const chips = el("div", "chips");
       if (!t.tunnels || t.tunnels.length === 0) {
-        cell.append(el("span", "muted", "—"));
+        chips.append(el("span", "muted", "—"));
       } else {
-        for (const n of t.tunnels) cell.append(pill("ok", n));
+        for (const n of t.tunnels) chips.append(pill("ok", n));
       }
+      cell.append(chips);
       tr.append(cell);
-      const actions = el("td", "actions");
-      actions.append(btn("лимит", () => editLimit(t)));
-      actions.append(btn("ротировать", () => rotateToken(t.owner)));
-      actions.append(btn("удалить", () => deleteToken(t.owner), "danger"));
+      const actions = el("td");
+      const box = el("div", "actions");
+      box.append(btn("лимит", () => editLimit(t)));
+      box.append(btn("ротировать", () => rotateToken(t.owner)));
+      box.append(btn("удалить", () => deleteToken(t.owner), "danger"));
+      actions.append(box);
       tr.append(actions);
       tbody.append(tr);
     }
@@ -247,7 +280,7 @@
       $("token-owner").value = "";
       $("token-max").value = "";
       showToken(d.owner, d.token);
-      await loadTokens();
+      await Promise.all([loadTokens(), loadTunnels()]);
     } catch (e) {
       showOpError(e.message);
     }
@@ -273,8 +306,7 @@
     try {
       const d = await send("/api/tokens/" + encodeURIComponent(owner) + "/rotate", "POST", {});
       showToken(owner, d.token);
-      await loadTunnels();
-      await loadTokens();
+      await Promise.all([loadTokens(), loadTunnels()]);
     } catch (e) {
       showOpError(e.message);
     }
@@ -285,84 +317,7 @@
     if (!window.confirm("Удалить клиента «" + owner + "» и отозвать токен? Активные туннели закроются.")) return;
     try {
       await send("/api/tokens/" + encodeURIComponent(owner), "DELETE");
-      await loadTunnels();
-      await loadTokens();
-    } catch (e) {
-      showOpError(e.message);
-    }
-  }
-
-  async function loadUsers() {
-    const r = await api("/api/users");
-    if (!r.ok) return;
-    const data = await r.json();
-    const tbody = document.querySelector("#users tbody");
-    tbody.innerHTML = "";
-    for (const u of data.users) {
-      const tr = el("tr");
-      tr.append(el("td", null, u.name));
-      tr.append(el("td", null, u.twoFactor ? "включена" : "нет"));
-      const actions = el("td", "actions");
-      actions.append(btn("пароль", () => changePassword(u.name)));
-      actions.append(btn("новый TOTP", () => resetTOTP(u.name)));
-      actions.append(btn("удалить", () => deleteUser(u.name), "danger"));
-      tr.append(actions);
-      tbody.append(tr);
-    }
-    const readonly = !!data.readonly;
-    $("users-readonly").classList.toggle("hidden", !readonly);
-    for (const id of ["user-name", "user-pass", "user-create"]) {
-      $(id).disabled = readonly;
-    }
-    if (readonly) {
-      const rows = tbody.querySelectorAll("button");
-      rows.forEach((b) => { b.disabled = true; });
-    }
-  }
-
-  async function createUser() {
-    clearOpError();
-    const name = $("user-name").value.trim();
-    const password = $("user-pass").value;
-    try {
-      const d = await send("/api/users", "POST", { name: name, password: password });
-      $("user-name").value = "";
-      $("user-pass").value = "";
-      showUserSecret(d);
-      await loadUsers();
-    } catch (e) {
-      showOpError(e.message);
-    }
-  }
-
-  async function changePassword(name) {
-    clearOpError();
-    const password = window.prompt("Новый пароль для «" + name + "» (минимум 8 символов, без ':' и ',')");
-    if (password === null) return;
-    try {
-      await send("/api/users/" + encodeURIComponent(name) + "/password", "POST", { password: password });
-      showOpNotice("пароль для «" + name + "» обновлён", true);
-    } catch (e) {
-      showOpError(e.message);
-    }
-  }
-
-  async function resetTOTP(name) {
-    clearOpError();
-    if (!window.confirm("Выпустить новый секрет TOTP для «" + name + "»? Старый код перестанет работать.")) return;
-    try {
-      showUserSecret(await send("/api/users/" + encodeURIComponent(name) + "/totp", "POST", {}));
-    } catch (e) {
-      showOpError(e.message);
-    }
-  }
-
-  async function deleteUser(name) {
-    clearOpError();
-    if (!window.confirm("Удалить учётку «" + name + "»? Её сессии будут закрыты.")) return;
-    try {
-      await send("/api/users/" + encodeURIComponent(name), "DELETE");
-      await loadUsers();
+      await Promise.all([loadTokens(), loadTunnels()]);
     } catch (e) {
       showOpError(e.message);
     }
@@ -429,23 +384,20 @@
     lastSeq = 0;
   });
   $("token-create").addEventListener("click", createToken);
-  $("user-create").addEventListener("click", createUser);
   $("token-owner").addEventListener("keydown", (e) => { if (e.key === "Enter") createToken(); });
-  $("user-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") createUser(); });
+  $("token-max").addEventListener("keydown", (e) => { if (e.key === "Enter") createToken(); });
 
-  async function tick() {
-    try {
-      await loadSession();
-      await Promise.all([loadStats(), loadTunnels()]);
-      await loadTokens();
-      await loadUsers();
-      await loadRequests();
-      await loadEvents();
-    } catch (e) {
-      $("dot").className = "dot";
-    }
+  // Опрашиваем только то, что видно: вкладки не должны грузить весь сервер.
+  async function refresh() {
+    await loadSession();
+    await loadStats();
+    if (currentTab === "tunnels" || currentTab === "requests") await loadTunnels();
+    if (currentTab === "access") await loadTokens();
+    if (currentTab === "requests") await loadRequests();
+    if (currentTab === "events") await loadEvents();
   }
 
-  tick();
-  setInterval(tick, 3000);
+  paintTab(tabFromHash());
+  refresh().catch(() => { $("dot").className = "dot"; });
+  setInterval(() => { refresh().catch(() => { $("dot").className = "dot"; }); }, 3000);
 })();

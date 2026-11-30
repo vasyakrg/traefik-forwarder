@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tfwd — туннели</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-  <div class="brand"><span class="dot" id="dot"></span> tfwd <span class="muted" id="version"></span></div>
+  <div class="brand"><span class="dot" id="dot"></span> tfwd <span class="muted" id="version"></span>
+    <span class="pill warn hidden" id="no-2fa">без 2FA</span></div>
   <div class="counters" id="counters"></div>
   <div class="who">
     <span class="muted" id="who"></span>
@@ -18,57 +21,51 @@
 <div id="banner" class="banner hidden"></div>
 <div id="op-error" class="banner hidden"></div>
 
-<section>
-  <h2>Туннели</h2>
+<nav class="tabs" role="tablist" aria-label="Разделы админки">
+  <button type="button" role="tab" id="tab-tunnels" data-tab="tunnels" aria-controls="panel-tunnels" aria-selected="true">Туннели</button>
+  <button type="button" role="tab" id="tab-access" data-tab="access" aria-controls="panel-access" aria-selected="false">Доступы</button>
+  <button type="button" role="tab" id="tab-requests" data-tab="requests" aria-controls="panel-requests" aria-selected="false">Запросы</button>
+  <button type="button" role="tab" id="tab-events" data-tab="events" aria-controls="panel-events" aria-selected="false">События</button>
+</nav>
+
+<section class="panel" id="panel-tunnels" data-panel="tunnels" role="tabpanel" aria-labelledby="tab-tunnels">
   <table id="tunnels">
     <thead><tr><th>Имя</th><th>Клиент</th><th>Публичный URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">avg/p95, мс</th><th class="num">Байты</th></tr></thead>
     <tbody></tbody>
   </table>
-  <p class="empty" id="no-tunnels">Нет подключённых туннелей.</p>
+  <p class="empty" id="no-tunnels">Нет подключённых туннелей. Запустите клиент: <code>tfw 3000</code>.</p>
 </section>
 
-<section>
-  <div class="row">
-    <h2>Клиенты и токены</h2>
-    <div class="controls">
-      <input id="token-owner" placeholder="владелец" autocomplete="off" spellcheck="false">
-      <input id="token-max" type="number" min="0" step="1" placeholder="лимит 0" class="narrow">
-      <button id="token-create">создать токен</button>
-    </div>
+<section class="panel" id="panel-access" data-panel="access" role="tabpanel" aria-labelledby="tab-access" hidden>
+  <h2>Клиенты и токены</h2>
+  <p class="hint">Клиент — это владелец токена. Токен показывается один раз: сервер хранит только его SHA-256.
+    Ротация и удаление сразу закрывают туннели клиента.</p>
+  <div class="controls">
+    <label class="field">клиент
+      <input id="token-owner" placeholder="например dev" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field">лимит туннелей
+      <input id="token-max" type="number" min="0" step="1" placeholder="0 — общий" class="narrow">
+    </label>
+    <button id="token-create">создать токен</button>
   </div>
   <div id="token-out" class="secret hidden"></div>
   <table id="tokens">
-    <thead><tr><th>Клиент</th><th class="num">Лимит</th><th>Активные туннели</th><th>Действия</th></tr></thead>
+    <thead><tr><th>Клиент</th><th>Лимит</th><th>Активные туннели</th><th>Действия</th></tr></thead>
     <tbody></tbody>
   </table>
   <p class="empty" id="tokens-empty">Токенов нет.</p>
+  <p class="hint">Учётки админки из панели не меняются: они задаются на сервере
+    (<code>secrets/tfwd_ui_users</code> или <code>config.yaml</code>) и перечитываются по SIGHUP.</p>
 </section>
 
-<section>
-  <div class="row">
-    <h2>Доступ в админку</h2>
-    <div class="controls">
-      <input id="user-name" placeholder="логин" autocomplete="off" spellcheck="false">
-      <input id="user-pass" type="password" placeholder="пароль" autocomplete="new-password">
-      <button id="user-create">добавить</button>
-    </div>
-  </div>
-  <div id="user-out" class="secret hidden"></div>
-  <table id="users">
-    <thead><tr><th>Логин</th><th>2FA</th><th>Действия</th></tr></thead>
-    <tbody></tbody>
-  </table>
-  <p class="empty hidden" id="users-readonly">Список пользователей задан только через env — правки из панели недоступны.</p>
-</section>
-
-<section>
-  <div class="row">
-    <h2>Запросы</h2>
-    <div class="controls">
+<section class="panel" id="panel-requests" data-panel="requests" role="tabpanel" aria-labelledby="tab-requests" hidden>
+  <div class="controls">
+    <label class="field">туннель
       <select id="filter"><option value="">все туннели</option></select>
-      <label><input type="checkbox" id="live" checked> live</label>
-      <button id="clear" class="ghost">очистить</button>
-    </div>
+    </label>
+    <label class="check"><input type="checkbox" id="live" checked> live</label>
+    <button id="clear" class="ghost">очистить</button>
   </div>
   <table id="requests">
     <thead><tr><th>Время</th><th>Туннель</th><th>Метод</th><th>Путь</th><th class="num">Статус</th><th class="num">мс</th><th class="num">Размер</th><th>IP</th></tr></thead>
@@ -76,8 +73,7 @@
   </table>
 </section>
 
-<section>
-  <h2>События</h2>
+<section class="panel" id="panel-events" data-panel="events" role="tabpanel" aria-labelledby="tab-events" hidden>
   <ul id="events" class="events"></ul>
 </section>
 

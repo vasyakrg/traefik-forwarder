@@ -48,6 +48,7 @@
 | `scripts/e2e.sh` | локальный сквозной тест без Traefik |
 | `scripts/release.sh` | bump + commit + tag + push (+ `--watch`, `--tap`) |
 | `scripts/brew-tap.sh` | обновление формулы в `vasyakrg/homebrew-tap` |
+| `scripts/favicon.py` | фавикон админки из `docs/img/icon.webp` (Pillow + numpy) |
 | `deploy/runbook.md` | подробный runbook (TLS, секреты, откат) |
 | `docs/architecture.*` | схема работы |
 
@@ -238,8 +239,8 @@ ssh root@$TFW_HOST "ls $TFW_STACK_DIR/dynamic/certs.yml.bak-* | tail -1"
 
 ## 5. Доступы: токены и админ-учётки
 
-Админка: `https://tunnels.<домен>` — логин, пароль и TOTP. Секреты новых
-токенов/учёток показываются **один раз** (токены хранятся как SHA-256).
+Админка: `https://tunnels.<домен>` — логин, пароль и TOTP. Новый токен
+показывается **один раз**: сервер хранит только SHA-256.
 
 Если агенту нужно управлять доступами без браузера — правьте файлы и шлите SIGHUP:
 
@@ -258,9 +259,9 @@ ssh root@$TFW_HOST 'docker compose -f /srv/traefik/tfwd/docker-compose.yml kill 
 Секрет TOTP: `docker compose exec tfwd /tfwd totp -account <логин>` (печатает
 секрет, `otpauth://`-ссылку и QR). Не выводите его в общий лог.
 
-Ротация или удаление токена немедленно закрывает туннели владельца. Удалить
-последнего администратора нельзя. Если список учёток задан только через env
-`TFW_UI_USERS`, панель работает read-only.
+Ротация или удаление токена немедленно закрывает туннели владельца. Учётки
+админки из панели не меняются — это серверный конфиг: правьте
+`secrets/tfwd_ui_users` (или `config.yaml`) и шлите SIGHUP.
 
 ---
 
