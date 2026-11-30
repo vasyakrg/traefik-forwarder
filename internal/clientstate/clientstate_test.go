@@ -1,6 +1,7 @@
 package clientstate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vasyakrg/traefik-forwarder/internal/protocol"
@@ -28,6 +29,15 @@ func TestState(t *testing.T) {
 	}
 	if recs := s.Requests("demo", 3, 1); len(recs) != 1 || recs[0].Seq != 4 {
 		t.Fatalf("since/limit: %+v", recs)
+	}
+
+	s.SetLocalError("demo", "порт 3000 никто не слушает")
+	if got, _ := s.Get("demo"); !strings.Contains(got.LocalError, "никто не слушает") {
+		t.Fatalf("localError=%q", got.LocalError)
+	}
+	s.SetLocalError("demo", "")
+	if got, _ := s.Get("demo"); got.LocalError != "" {
+		t.Fatalf("localError не сброшен: %q", got.LocalError)
 	}
 
 	s.AddEvent("connected", "demo", "")

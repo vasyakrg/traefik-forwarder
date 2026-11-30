@@ -26,6 +26,7 @@ type Tunnel struct {
 	URL         string    `json:"url,omitempty"`
 	Status      Status    `json:"status"`
 	Error       string    `json:"error,omitempty"`
+	LocalError  string    `json:"localError,omitempty"`
 	ConnectedAt time.Time `json:"connectedAt,omitempty"`
 	Stats       Stats     `json:"stats"`
 }
@@ -101,6 +102,16 @@ func (s *State) SetStatus(name string, status Status, errMsg string) {
 		if status == StatusConnected {
 			t.ConnectedAt = time.Now()
 		}
+	}
+}
+
+// SetLocalError фиксирует, почему локальный сервис не отвечает.
+// Пустая строка означает, что сервис снова доступен.
+func (s *State) SetLocalError(name, msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.tunnels[name]; ok {
+		t.LocalError = msg
 	}
 }
 

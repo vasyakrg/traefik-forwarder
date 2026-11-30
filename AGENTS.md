@@ -300,6 +300,7 @@ ssh root@$TFW_HOST 'docker compose -f /srv/traefik/tfwd/docker-compose.yml kill 
 | Traefik: `cannot be a standalone element`, пропали роутеры | пустой `tunnels.yml` (`routers: {}`) | нужен tfwd ≥ 0.2.1; файл при нуле туннелей — только шапка-комментарий |
 | `https://<имя>.<домен>` → 404 | роутер не записан / неверный Host / имя в reserved | смотреть `dynamic/tunnels.yml`, события tfwd, `registry.reservedNames` |
 | 502/504 от Traefik | tfwd не в сети `webproxy` или не тот порт | проверить compose-сеть и `tfwd:8080` |
+| туннель поднят, но всё отдаёт 502 «порт … никто не слушает» | локальный сервис не запущен или слушает другой порт | запустить сервис либо поправить `--local`; клиент перепроверяет порт каждые 15 с и снимает предупреждение сам |
 | админка 401 при верном пароле | неверный/просроченный код 2FA | окно ±1 шаг; проверить часы и секрет |
 | админка 403 от Traefik | middleware `sec-only-local` не пускает вашу сеть | подключаться из разрешённой сети/VPN |
 | `permission denied` при создании токена | каталог `secrets` без группы 65532 | `chown root:65532 secrets && chmod 2770 secrets` |

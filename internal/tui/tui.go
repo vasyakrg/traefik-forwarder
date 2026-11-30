@@ -140,12 +140,26 @@ func (m Model) View() string {
 				t.Stats.Status4xx+t.Stats.Status5xx, humanBytes(t.Stats.BytesOut), t.URL)
 			if i == m.selected {
 				b.WriteString(styleSelected.Render(pad(line, m.width-2)))
+			} else if t.LocalError != "" {
+				b.WriteString(styleWarn.Render(line))
 			} else {
 				b.WriteString(colorStatus(t.Status, line))
 			}
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
+		warned := false
+		for _, t := range m.tunnels {
+			if t.LocalError == "" {
+				continue
+			}
+			warned = true
+			b.WriteString(styleErr.Render("⚠ " + t.Name + ": " + t.LocalError))
+			b.WriteString("\n")
+		}
+		if warned {
+			b.WriteString("\n")
+		}
 		b.WriteString(m.detailView())
 	}
 

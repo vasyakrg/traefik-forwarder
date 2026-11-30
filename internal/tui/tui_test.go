@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -15,6 +16,21 @@ type fakeCtl struct {
 
 func (f *fakeCtl) Disable(name string) { f.disabled = append(f.disabled, name) }
 func (f *fakeCtl) Enable(name string)  { f.enabled = append(f.enabled, name) }
+
+func TestViewShowsLocalError(t *testing.T) {
+	state := clientstate.New(10, 10)
+	state.AddTunnel("demo", "http://localhost:3000")
+	state.SetRegistered("demo", "https://demo.example.com")
+	state.SetLocalError("demo", "порт 3000 на localhost никто не слушает — проверьте, что сервис запущен")
+
+	m := New(Options{State: state, Control: &fakeCtl{}, Server: "https://connect.example.com", Version: "test"})
+	updated, _ := m.Update(refreshMsg{})
+	view := updated.(Model).View()
+	t.Logf("View:\n%s", view)
+	if !strings.Contains(view, "никто не слушает") || !strings.Contains(view, "⚠ demo") {
+		t.Fatalf("в TUI нет предупреждения:\n%s", view)
+	}
+}
 
 func TestModelKeys(t *testing.T) {
 	state := clientstate.New(10, 10)

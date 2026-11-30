@@ -69,6 +69,8 @@ type worker struct {
 	wake    chan struct{}
 	mu      sync.Mutex
 	cancel  context.CancelFunc
+	localMu sync.Mutex
+	localOK string // последнее объяснение состояния локального сервиса
 }
 
 type fatalError struct{ err error }
@@ -110,6 +112,8 @@ func (s *Supervisor) Disable(name string) {
 	}
 	w.enabled.Store(false)
 	w.interrupt()
+	w.forgetLocal()
+	s.state.SetLocalError(name, "")
 	s.state.AddEvent("disabled", name, "отключён пользователем")
 }
 
@@ -155,6 +159,7 @@ func (w *worker) setCancel(c context.CancelFunc) {
 }
 
 func (w *worker) run(ctx context.Context) {
+	go w.monitorLocal(ctx)
 	backoff := minBackoff
 	for {
 		if ctx.Err() != nil {
@@ -307,10 +312,11 @@ func (w *worker) forward(stream net.Conn) {
 	defer stream.Close()
 	conn, err := dialLocal(w.spec.Local, w.opts.Insecure)
 	if err != nil {
-		writeHTTPError(stream, err)
-		w.logger.Warn("локальный сервис недоступен", "name", w.spec.Name, "local", w.spec.Local, "error", err)
+		w.observeLocal(err)
+		writeHTTPError(stream, localProblem(w.spec.Local, err))
 		return
 	}
+	w.observeLocal(nil)
 	defer conn.Close()
 
 	errc := make(chan error, 2)
@@ -333,16 +339,12 @@ func dialLocal(local string, insecure bool) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	host := u.Host
-	if u.Port() == "" {
-		if u.Scheme == "https" {
-			host = net.JoinHostPort(u.Hostname(), "443")
-		} else {
-			host = net.JoinHostPort(u.Hostname(), "80")
-		}
+	addr, _, err := localTarget(local)
+	if err != nil {
+		return nil, err
 	}
 	d := &net.Dialer{Timeout: dialTimeout}
-	conn, err := d.Dial("tcp", host)
+	conn, err := d.Dial("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -353,15 +355,68 @@ func dialLocal(local string, insecure bool) (net.Conn, error) {
 	_ = tc.SetDeadline(time.Now().Add(dialTimeout))
 	if err := tc.Handshake(); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, tlsHandshakeError{err}
 	}
 	_ = tc.SetDeadline(time.Time{})
 	return tc, nil
 }
 
-func writeHTTPError(w io.Writer, cause error) {
-	body := "tunnel: локальный сервис недоступен: " + cause.Error() + "\n"
+func writeHTTPError(w io.Writer, hint string) {
+	body := "tunnel: локальный сервис недоступен — " + hint + "\n"
 	fmt.Fprintf(w, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+}
+
+// monitorLocal следит за локальным портом: разработчик должен узнать о проблеме
+// сразу, а не по пустому 502 в браузере.
+func (w *worker) monitorLocal(ctx context.Context) {
+	w.checkLocal()
+	t := time.NewTicker(localProbeInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			w.checkLocal()
+		}
+	}
+}
+
+func (w *worker) checkLocal() {
+	if !w.enabled.Load() {
+		return
+	}
+	w.observeLocal(probeLocal(w.spec.Local))
+}
+
+// observeLocal запоминает состояние локального сервиса и сообщает только о переходах,
+// чтобы не засорять лог одинаковым сообщением на каждый запрос.
+func (w *worker) observeLocal(err error) {
+	msg := localProblem(w.spec.Local, err)
+	w.localMu.Lock()
+	prev := w.localOK
+	w.localOK = msg
+	w.localMu.Unlock()
+	if prev == msg {
+		return
+	}
+	w.state.SetLocalError(w.spec.Name, msg)
+	if msg == "" {
+		if prev != "" {
+			w.state.AddEvent("local-up", w.spec.Name, "локальный сервис снова отвечает")
+			w.logger.Info("локальный сервис снова отвечает", "name", w.spec.Name, "local", w.spec.Local)
+		}
+		return
+	}
+	w.state.AddEvent("local-down", w.spec.Name, msg)
+	w.logger.Warn(msg, "name", w.spec.Name, "local", w.spec.Local)
+}
+
+// forgetLocal сбрасывает запомненное состояние, чтобы после включения проверить заново.
+func (w *worker) forgetLocal() {
+	w.localMu.Lock()
+	w.localOK = ""
+	w.localMu.Unlock()
 }
 
 func wsURL(server string) (string, error) {

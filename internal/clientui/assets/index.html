@@ -10,7 +10,7 @@
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 header{display:flex;justify-content:space-between;align-items:center;padding:1rem 1.5rem;border-bottom:1px solid var(--border)}
 .brand{font-weight:600;display:flex;gap:.5rem;align-items:center}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--err)}.dot.ok{background:var(--ok)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--err)}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}
 h2{font-size:.9rem;margin:1.2rem 1.5rem .6rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 table{width:100%;border-collapse:collapse;margin:0 1.5rem;width:calc(100% - 3rem)}
 th{text-align:left;font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:.45rem .5rem;border-bottom:1px solid var(--border)}
@@ -19,6 +19,8 @@ td{padding:.55rem .5rem;border-bottom:1px solid #1b212b;vertical-align:middle}
 a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .pill{display:inline-block;padding:.05rem .45rem;border-radius:999px;font-size:.72rem;border:1px solid var(--border);color:var(--muted)}
 .pill.ok{color:var(--ok);border-color:#1e4a3a}.pill.warn{color:var(--warn);border-color:#4a3a1e}.pill.err{color:var(--err);border-color:#4a1e1e}
+.pill+.pill{margin-left:.35rem}
+.warn-text{color:var(--warn);font-size:.78rem;margin-top:.2rem}
 button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.28rem .55rem;font:inherit;cursor:pointer}
 button:hover{border-color:var(--link)}
 .muted{color:var(--muted)}
@@ -61,7 +63,7 @@ function loadTunnels(){
    tr.appendChild(el("td",null,t.name));
    var u=el("td");if(t.url){var a=el("a",null,t.url);a.href=t.url;a.target="_blank";a.rel="noreferrer";u.appendChild(a)}else{u.appendChild(el("span","muted","—"))}tr.appendChild(u);
    tr.appendChild(el("td","muted",t.local));
-   var s=el("td");s.appendChild(el("span","pill "+cls(t.status==="connected"?200:t.status==="error"?500:400),t.status));if(t.error)s.appendChild(el("div","muted",t.error));tr.appendChild(s);
+   var s=el("td");s.appendChild(el("span","pill "+cls(t.status==="connected"?200:t.status==="error"?500:400),t.status));if(t.localError)s.appendChild(el("span","pill warn","порт не слушается"));if(t.error)s.appendChild(el("div","muted",t.error));if(t.localError)s.appendChild(el("div","warn-text",t.localError));tr.appendChild(s);
    tr.appendChild(el("td","num",String(t.stats.requests||0)));
    tr.appendChild(el("td","num",String((t.stats.status4xx||0)+(t.stats.status5xx||0))));
    tr.appendChild(el("td","num",fmtBytes(t.stats.bytesOut)));
@@ -72,7 +74,8 @@ function loadTunnels(){
   });
   $("none").style.display=d.tunnels.length?"none":"block";
   var any=d.tunnels.some(function(t){return t.status==="connected"});
-  $("dot").className="dot "+(any?"ok":"");
+  var broken=d.tunnels.some(function(t){return t.status==="connected"&&t.localError});
+  $("dot").className="dot "+(broken?"warn":any?"ok":"");
  });
 }
 function loadRequests(){

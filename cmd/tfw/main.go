@@ -374,6 +374,7 @@ func authString(s client.Spec) string {
 
 func watchState(ctx context.Context, state *clientstate.State, jsonOut bool) {
 	seen := map[string]string{}
+	local := map[string]string{}
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
@@ -382,6 +383,14 @@ func watchState(ctx context.Context, state *clientstate.State, jsonOut bool) {
 			return
 		case <-t.C:
 			for _, tun := range state.Snapshot() {
+				switch {
+				case tun.LocalError != "" && local[tun.Name] != tun.LocalError:
+					local[tun.Name] = tun.LocalError
+					fmt.Fprintf(os.Stderr, "⚠ %s: %s\n", tun.Name, tun.LocalError)
+				case tun.LocalError == "" && local[tun.Name] != "":
+					local[tun.Name] = ""
+					fmt.Fprintf(os.Stderr, "✔ %s: локальный сервис снова отвечает\n", tun.Name)
+				}
 				if tun.URL != "" && seen[tun.Name] != tun.URL {
 					seen[tun.Name] = tun.URL
 					if jsonOut {
