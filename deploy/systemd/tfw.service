@@ -9,7 +9,7 @@ Type=simple
 ExecStart=%h/.local/bin/tfw daemon --no-tui
 Restart=always
 RestartSec=5
-Environment=TFW_CONFIG=%h/.config/tfw/config.yaml
+Environment=TFW_CONFIG=%h/.tfw/config.yaml
 
 [Install]
 WantedBy=default.target
