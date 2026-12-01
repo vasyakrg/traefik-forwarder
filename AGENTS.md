@@ -127,12 +127,18 @@ UI (`POST /api/tunnels`) или командой `tfw 3000`. Флаги можн
 должен отдать ваш локальный сервис.
 
 Windows: в релизе лежит `tfw_X.Y.Z_windows_amd64.zip` (внутри `tfw.exe`) —
-распакуйте и добавьте каталог в `Path`. Конфиг — `%USERPROFILE%\.tfw\config.yaml`,
+распакуйте в `$env:USERPROFILE\bin` и один раз выполните
+`[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:USERPROFILE\bin", "User")`,
+чтобы `tfw` был виден в любой новой консоли и после перезагрузки (в текущем окне —
+ещё и `$env:Path += ";$env:USERPROFILE\bin"`). Конфиг — `%USERPROFILE%\.tfw\config.yaml`,
 состояние и лог демона — `%LOCALAPPDATA%\tfw`, переопределяется `TFW_STATE_DIR`.
 `tfw stop` там завершает процесс через `TerminateProcess`, автозапуск — Планировщик
 заданий. Готовые команды (PowerShell и cmd) для установки и создания конфига
 с сервером и токеном — в README, раздел «Windows»; токен кладём в файл, а не
 во флаг `--token` (командная строка Windows остаётся в истории).
+В PowerShell `%USERPROFILE%` — обычный текст, а не переменная: `notepad
+"%USERPROFILE%\.tfw\config.yaml"` создаёт файл рядом с текущим каталогом, и клиент
+его не находит. Пишите `$env:USERPROFILE`, полный путь или работайте в `cmd.exe`.
 Кросс-сборка: `task build:all` (linux/darwin/windows) и `GOOS=windows`
 проверяется в CI, но вживую на Windows клиент пока не прогоняли.
 
