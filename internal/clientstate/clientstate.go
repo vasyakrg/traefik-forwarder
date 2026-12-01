@@ -92,6 +92,22 @@ func (s *State) AddTunnel(name, local string) {
 	s.order = append(s.order, name)
 }
 
+// RemoveTunnel убирает туннель из снимка.
+func (s *State) RemoveTunnel(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tunnels[name]; !ok {
+		return
+	}
+	delete(s.tunnels, name)
+	for i, n := range s.order {
+		if n == name {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+}
+
 // SetStatus меняет состояние туннеля.
 func (s *State) SetStatus(name string, status Status, errMsg string) {
 	s.mu.Lock()

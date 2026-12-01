@@ -26,6 +26,13 @@ button:hover{border-color:var(--link)}
 .muted{color:var(--muted)}
 .empty{margin:0 1.5rem;color:var(--muted)}
 section{margin-bottom:1rem}
+form.add{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 1.5rem .8rem}
+form.add input{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:.32rem .5rem;color:var(--text);font:inherit;min-width:8rem}
+form.add input#alocal{min-width:14rem}
+form.add input:focus{outline:none;border-color:var(--link)}
+form.add .err{color:var(--err);font-size:.8rem;flex-basis:100%}
+button.ghost{color:var(--muted)}
+button+button{margin-left:.35rem}
 ul.events{list-style:none;margin:0 1.5rem;padding:0;max-height:180px;overflow:auto}
 ul.events li{color:var(--muted);font-size:.82rem;padding:.2rem 0;border-bottom:1px solid #1b212b}
 </style>
@@ -34,6 +41,13 @@ ul.events li{color:var(--muted);font-size:.82rem;padding:.2rem 0;border-bottom:1
 <header><div class="brand"><span class="dot" id="dot"></span> tfw <span class="muted" id="version"></span></div><div class="muted" id="hint"></div></header>
 <section>
   <h2>Мои туннели</h2>
+  <form class="add" id="add" autocomplete="off">
+    <input id="aname" placeholder="имя (пусто — случайное)" size="18">
+    <input id="alocal" placeholder="3000 или http://localhost:3000" size="28">
+    <input id="aauth" placeholder="user:pass (необязательно)" size="18">
+    <button type="submit">поднять туннель</button>
+    <div class="err" id="aerr"></div>
+  </form>
   <table id="tunnels"><thead><tr><th>Имя</th><th>URL</th><th>Локально</th><th>Состояние</th><th class="num">Запросы</th><th class="num">Ошибки</th><th class="num">Байты</th><th></th></tr></thead><tbody></tbody></table>
   <p class="empty" id="none">Пока нет туннелей.</p>
 </section>
@@ -69,7 +83,10 @@ function loadTunnels(){
    tr.appendChild(el("td","num",fmtBytes(t.stats.bytesOut)));
    var act=el("td");var b=el("button",null,t.status==="disabled"?"включить":"отключить");
    b.addEventListener("click",function(){post("/api/tunnels/"+encodeURIComponent(t.name)+"/"+(t.status==="disabled"?"enable":"disable")).then(loadTunnels)});
-   act.appendChild(b);tr.appendChild(act);
+   act.appendChild(b);
+   var rm=el("button","ghost","удалить");
+   rm.addEventListener("click",function(){if(!confirm("удалить туннель "+t.name+"?"))return;post("/api/tunnels/"+encodeURIComponent(t.name)+"/remove").then(loadTunnels)});
+   act.appendChild(rm);tr.appendChild(act);
    tb.appendChild(tr);
   });
   $("none").style.display=d.tunnels.length?"none":"block";
@@ -109,6 +126,20 @@ function loadEvents(){
   while(l.children.length>200)l.removeChild(l.lastChild);
  });
 }
+function addTunnel(ev){
+ ev.preventDefault();
+ var body={name:$("aname").value.trim(),local:$("alocal").value.trim(),auth:$("aauth").value.trim()};
+ if(!body.local){$("aerr").textContent="укажите порт или URL локального сервиса";return}
+ $("aerr").textContent="";
+ fetch("/api/tunnels",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+  .then(function(r){
+   if(!r.ok)return r.text().then(function(t){throw new Error(t.trim()||("HTTP "+r.status))});
+   $("aname").value="";$("alocal").value="";$("aauth").value="";
+   return loadTunnels();
+  })
+  .catch(function(e){$("aerr").textContent=e.message||"не получилось"});
+}
+$("add").addEventListener("submit",addTunnel);
 function tick(){Promise.all([loadTunnels(),loadRequests(),loadEvents()]).catch(function(){})}
 tick();setInterval(tick,1500);
 })();

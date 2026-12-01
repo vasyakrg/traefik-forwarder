@@ -110,7 +110,14 @@ tunnels:
 
 Разовые переменные: `TFW_SERVER`, `TFW_TOKEN`, `TFW_UI_LISTEN`.
 Команды: `tfw 3000`, `tfw --tunnel app=http://localhost:3000`,
-`tfw daemon --detach`, `tfw status`, `tfw ui`, `tfw stop`.
+`tfw daemon --detach`, `tfw status`, `tfw ui`, `tfw stop`, `tfw config`.
+
+В конфиге достаточно `server` и `token` — остальное по умолчанию; без
+`tunnels:` клиент стартует пустым, а туннели поднимаются на лету из локального
+UI (`POST /api/tunnels`) или командой `tfw 3000`. Флаги можно писать после
+порта. Диагностика «конфиг не подхватывается» — `tfw config`: печатает путь,
+признак «найден» и подсказку (нет каталога, `config.yaml.txt` от блокнота,
+конфиг в текущем каталоге).
 
 Автозапуск: `deploy/systemd/tfw.service` (user unit; поправьте `ExecStart` и
 `TFW_CONFIG`) или launchd-шаблон из `deploy/templates/launchd.plist.tmpl`

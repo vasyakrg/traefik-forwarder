@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -42,6 +43,8 @@ func run(args []string) int {
 			return runStop(args[1:])
 		case "ui":
 			return runUI(args[1:])
+		case "config":
+			return runConfig(args[1:])
 		case "help", "-h", "--help":
 			usage()
 			return 0
@@ -59,11 +62,14 @@ tfw — туннели через Traefik.
   tfw --tunnel app=http://localhost:3000 --tunnel api=http://localhost:8080
   tfw --config ~/.tfw/config.yaml          явный путь (иначе TFW_CONFIG, потом ~/.tfw/config.yaml)
   tfw daemon [--detach]                     headless + локальный UI
+  tfw config                                откуда читается конфиг и что в нём
   tfw status | stop | ui
 
 Флаги: --server --server-addr --token --name --local --host-header --insecure
        --auth user:pass --allow-ip CIDR --tunnel name=url --ui-listen --no-ui
        --no-tui --log-level --json --version
+
+Порт можно указывать до флагов: tfw 3000 --token <токен>.
 `)
 }
 
@@ -97,6 +103,9 @@ type options struct {
 	positional string
 }
 
+// errAlreadyReported — flag уже напечатал ошибку и подсказку, дублировать не надо.
+var errAlreadyReported = errors.New("параметры не разобраны")
+
 func parse(args []string, withDetach bool) (*options, error) {
 	o := &options{hostHeader: "local", logLevel: "info"}
 	fs := flag.NewFlagSet("tfw", flag.ContinueOnError)
@@ -121,12 +130,12 @@ func parse(args []string, withDetach bool) (*options, error) {
 	if withDetach {
 		fs.BoolVar(&o.detach, "detach", false, "уйти в фон")
 	}
-	if err := fs.Parse(args); err != nil {
-		return nil, err
+	if err := fs.Parse(permute(fs, args)); err != nil {
+		return nil, errAlreadyReported
 	}
 	rest := fs.Args()
 	if len(rest) > 1 {
-		return nil, fmt.Errorf("лишние аргументы: %v", rest[1:])
+		return nil, fmt.Errorf("лишние аргументы: %v (порт указывается один раз; флаги можно писать до или после него)", rest[1:])
 	}
 	if len(rest) == 1 {
 		o.positional = rest[0]
@@ -134,10 +143,52 @@ func parse(args []string, withDetach bool) (*options, error) {
 	return o, nil
 }
 
+// permute переставляет флаги вперёд: "tfw 3000 --token X" работает так же,
+// как "tfw --token X 3000". Без этого stdlib-flag молча обрывает разбор на
+// первом не-флаге, и запуск выглядит как зависание без единой строки.
+func permute(fs *flag.FlagSet, args []string) []string {
+	var head, tail []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			tail = append(tail, args[i+1:]...)
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			head = append(head, a)
+			name := strings.TrimLeft(a, "-")
+			if strings.ContainsRune(name, '=') {
+				continue
+			}
+			fl := fs.Lookup(name)
+			if fl == nil {
+				continue // неизвестный флаг: пусть ругается flag.Parse
+			}
+			if bf, ok := fl.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+				continue
+			}
+			if i+1 < len(args) {
+				i++
+				head = append(head, args[i])
+			}
+			continue
+		}
+		tail = append(tail, a)
+	}
+	return append(head, tail...)
+}
+
+func argError(err error) int {
+	if err != nil && !errors.Is(err, errAlreadyReported) {
+		fmt.Fprintln(os.Stderr, "параметры:", err)
+	}
+	return 2
+}
+
 func runForeground(args []string) int {
 	o, err := parse(args, false)
 	if err != nil {
-		return 2
+		return argError(err)
 	}
 	if o.version {
 		fmt.Println(buildinfo.Version)
@@ -146,10 +197,44 @@ func runForeground(args []string) int {
 	return runService(o, false)
 }
 
+// runConfig показывает, какой файл реально читается и что из него вышло:
+// главный ответ на «конфиг не подхватывается» (особенно на Windows).
+func runConfig(args []string) int {
+	fs := flag.NewFlagSet("tfw config", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	path := fs.String("config", "", "конфиг клиента")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	resolved := clientconfig.ResolvePath(*path, os.Getenv)
+	fmt.Print(clientconfig.Inspect(resolved).Describe())
+	cfg, err := clientconfig.Load(resolved, os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "конфигурация:", err)
+		return 2
+	}
+	fmt.Printf("server: %s\n", cfg.Server)
+	fmt.Printf("token:  %s (скрыт)\n", client.RedactToken(cfg.Token))
+	if cfg.UI.Listen == "" {
+		fmt.Println("ui:     выключен")
+	} else {
+		fmt.Printf("ui:     %s\n", cfg.UI.Listen)
+	}
+	if len(cfg.Tunnels) == 0 {
+		fmt.Println("туннели: не заданы — можно поднять на лету из локального UI")
+		return 0
+	}
+	fmt.Printf("туннели (%d):\n", len(cfg.Tunnels))
+	for _, t := range cfg.Tunnels {
+		fmt.Printf("  %s → %s\n", t.Name, t.Local)
+	}
+	return 0
+}
+
 func runDaemon(args []string) int {
 	o, err := parse(args, true)
 	if err != nil {
-		return 2
+		return argError(err)
 	}
 	if o.version {
 		fmt.Println(buildinfo.Version)
@@ -210,27 +295,45 @@ func waitForPidfile(path string, timeout time.Duration) (daemon.Info, error) {
 }
 
 func runService(o *options, daemonMode bool) int {
-	cfg, err := clientconfig.Load(clientconfig.ResolvePath(o.configPath, os.Getenv), os.Getenv)
+	if o.serverAddr != "" {
+		if err := checkServerAddr(o.serverAddr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
+	cfgPath := clientconfig.ResolvePath(o.configPath, os.Getenv)
+	info := clientconfig.Inspect(cfgPath)
+	cfg, err := clientconfig.Read(cfgPath, os.Getenv)
 	if err != nil {
+		fmt.Fprint(os.Stderr, info.Describe())
 		fmt.Fprintln(os.Stderr, "конфигурация:", err)
 		return 2
 	}
 	if o.server != "" {
-		cfg.Server = strings.TrimRight(o.server, "/")
+		cfg.Server = strings.TrimRight(strings.TrimSpace(o.server), "/")
 	}
 	if o.token != "" {
-		cfg.Token = o.token
+		cfg.Token = strings.TrimSpace(o.token)
 	}
 	if o.uiListen != "" {
-		cfg.UI.Listen = o.uiListen
+		cfg.UI.Listen = strings.TrimSpace(o.uiListen)
 	}
 	if o.noUI {
 		cfg.UI.Listen = ""
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprint(os.Stderr, info.Describe())
+		fmt.Fprintln(os.Stderr, "конфигурация:", err)
+		return 2
 	}
 
 	specs, err := buildSpecs(cfg, o)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "туннели:", err)
+		return 2
+	}
+	if len(specs) == 0 && cfg.UI.Listen == "" {
+		fmt.Fprintln(os.Stderr, "нет ни одного туннеля и локальный UI выключен: укажите порт (tfw 3000), --tunnel или tunnels: в конфиге")
 		return 2
 	}
 
@@ -280,15 +383,21 @@ func runService(o *options, daemonMode bool) int {
 	}()
 
 	if !daemonMode && !o.noTUI && term.IsTerminal(int(os.Stdout.Fd())) {
-		model := tui.New(tui.Options{State: state, Control: ctl, Server: cfg.Server, UIAddr: uiAddr, Version: buildinfo.Version})
+		fmt.Printf("tfw %s · конфиг: %s · сервер: %s · туннелей: %d", buildinfo.Version, info.Path, cfg.Server, len(specs))
+		if uiAddr != "" {
+			fmt.Printf(" · UI: http://%s", uiAddr)
+		}
+		fmt.Println()
+		model := tui.New(tui.Options{State: state, Control: ctl, Server: cfg.Server, UIAddr: uiAddr, ConfigPath: info.Path, Version: buildinfo.Version})
 		if _, err := tea.NewProgram(model, tea.WithAltScreen()).Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "TUI:", err)
+			fmt.Fprintln(os.Stderr, "TUI не запустился:", err)
+			fmt.Fprintln(os.Stderr, "продолжаю без него:")
+			printBanner(info, cfg, specs, uiAddr)
+			watchState(ctx, state, o.jsonOut)
 		}
 		stop()
 	} else {
-		if uiAddr != "" {
-			fmt.Printf("локальный UI: http://%s\n", uiAddr)
-		}
+		printBanner(info, cfg, specs, uiAddr)
 		watchState(ctx, state, o.jsonOut)
 		stop()
 	}
@@ -297,6 +406,39 @@ func runService(o *options, daemonMode bool) int {
 		_ = uiServer.Close()
 	}
 	return 0
+}
+
+// checkServerAddr ловит частую ошибку: в --server-addr кладут URL.
+func checkServerAddr(v string) error {
+	if strings.Contains(v, "://") {
+		return fmt.Errorf("--server-addr: %q — это адрес для прямого dial (host:port), а не URL; URL сервера укажите в --server", v)
+	}
+	if _, _, err := net.SplitHostPort(v); err != nil {
+		return fmt.Errorf("--server-addr: %q должен быть host:port, например connect.example.com:443", v)
+	}
+	return nil
+}
+
+// printBanner показывает, с чем клиент стартовал: без этого «тихий» запуск
+// выглядит как зависание.
+func printBanner(info clientconfig.Info, cfg clientconfig.Config, specs []client.Spec, uiAddr string) {
+	state := "не найден — значения по умолчанию"
+	if info.Found {
+		state = "найден"
+	}
+	fmt.Printf("конфиг: %s (%s)\n", info.Path, state)
+	fmt.Printf("сервер: %s\n", cfg.Server)
+	if len(specs) == 0 {
+		fmt.Println("туннели: пока нет — поднимите из локального UI")
+	} else {
+		fmt.Println("туннели:")
+		for _, s := range specs {
+			fmt.Printf("  %s → %s\n", s.Name, s.Local)
+		}
+	}
+	if uiAddr != "" {
+		fmt.Printf("локальный UI: http://%s\n", uiAddr)
+	}
 }
 
 func buildSpecs(cfg clientconfig.Config, o *options) ([]client.Spec, error) {
@@ -348,9 +490,6 @@ func buildSpecs(cfg clientconfig.Config, o *options) ([]client.Spec, error) {
 			}
 			specs = append(specs, spec)
 		}
-	}
-	if len(specs) == 0 {
-		return nil, errors.New("нет ни одного туннеля: укажите порт, --local/--tunnel или tunnels в конфиге")
 	}
 	seen := map[string]struct{}{}
 	for _, s := range specs {
@@ -410,9 +549,39 @@ type controller struct {
 	stop context.CancelFunc
 }
 
-func (c *controller) Disable(name string) { c.sup.Disable(name) }
-func (c *controller) Enable(name string)  { c.sup.Enable(name) }
-func (c *controller) Shutdown()           { c.stop() }
+func (c *controller) Disable(name string)      { c.sup.Disable(name) }
+func (c *controller) Enable(name string)       { c.sup.Enable(name) }
+func (c *controller) Shutdown()                { c.stop() }
+func (c *controller) Remove(name string) error { return c.sup.Remove(name) }
+
+// Add поднимает туннель из локального UI — без перезапуска и правки конфига.
+func (c *controller) Add(in clientui.TunnelSpec) (string, error) {
+	name := strings.ToLower(strings.TrimSpace(in.Name))
+	if name == "" {
+		name = client.RandomName()
+	}
+	spec := client.Spec{
+		Name: name, Local: strings.TrimSpace(in.Local),
+		HostHeader: strings.TrimSpace(in.HostHeader), AllowIPs: in.AllowIPs,
+	}
+	if spec.HostHeader == "" {
+		spec.HostHeader = "local"
+	}
+	if in.Auth != "" {
+		user, pass, ok := clientconfig.ParseAuth(in.Auth)
+		if !ok {
+			return "", errors.New("auth: ожидается user:pass")
+		}
+		spec.AuthUser, spec.AuthPass = user, pass
+	}
+	if err := clientconfig.ValidateTunnel(clientconfig.Tunnel{Name: spec.Name, Local: spec.Local, Auth: authString(spec)}); err != nil {
+		return "", err
+	}
+	if err := c.sup.Add(spec); err != nil {
+		return "", err
+	}
+	return spec.Name, nil
+}
 
 func newLogger(level string) *slog.Logger {
 	var lvl slog.Level

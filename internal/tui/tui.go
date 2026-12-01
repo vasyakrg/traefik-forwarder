@@ -22,11 +22,12 @@ type Controller interface {
 
 // Options — параметры модели.
 type Options struct {
-	State   *clientstate.State
-	Control Controller
-	Server  string
-	UIAddr  string
-	Version string
+	State      *clientstate.State
+	Control    Controller
+	Server     string
+	UIAddr     string
+	ConfigPath string
+	Version    string
 }
 
 type refreshMsg struct{}
@@ -127,10 +128,21 @@ func (m Model) View() string {
 	}
 	b.WriteString(styleHeader.Render(title))
 	b.WriteString(styleMuted.Render("   сервер: " + m.opts.Server))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+	if m.opts.ConfigPath != "" {
+		b.WriteString(styleMuted.Render("конфиг: " + m.opts.ConfigPath))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 
 	if len(m.tunnels) == 0 {
-		b.WriteString(styleMuted.Render("туннели ещё не настроены"))
+		b.WriteString(styleMuted.Render("туннелей нет"))
+		b.WriteString("\n")
+		if m.opts.UIAddr != "" {
+			b.WriteString(styleMuted.Render("поднять на лету: http://" + m.opts.UIAddr + "   (или запустите tfw 3000)"))
+		} else {
+			b.WriteString(styleMuted.Render("запустите tfw 3000 или добавьте tunnels: в конфиг"))
+		}
 		b.WriteString("\n")
 	} else {
 		fmt.Fprintf(&b, "%-16s %-12s %10s %8s %8s  %s\n", "ИМЯ", "СОСТОЯНИЕ", "ЗАПРОСЫ", "ОШИБКИ", "БАЙТЫ", "URL")
@@ -158,6 +170,18 @@ func (m Model) View() string {
 			b.WriteString("\n")
 		}
 		if warned {
+			b.WriteString("\n")
+		}
+		failed := false
+		for _, t := range m.tunnels {
+			if t.Error == "" || (t.Status != clientstate.StatusError && t.Status != clientstate.StatusReconnecting) {
+				continue
+			}
+			failed = true
+			b.WriteString(styleErr.Render("✖ " + t.Name + ": " + t.Error))
+			b.WriteString("\n")
+		}
+		if failed {
 			b.WriteString("\n")
 		}
 		b.WriteString(m.detailView())

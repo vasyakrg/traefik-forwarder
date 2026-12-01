@@ -5,6 +5,8 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -20,10 +22,21 @@ import (
 //go:embed assets/*
 var assets embed.FS
 
+// TunnelSpec — описание туннеля, который UI просит поднять.
+type TunnelSpec struct {
+	Name       string
+	Local      string
+	HostHeader string
+	Auth       string
+	AllowIPs   []string
+}
+
 // Controller — управление туннелями из UI.
 type Controller interface {
 	Disable(name string)
 	Enable(name string)
+	Add(spec TunnelSpec) (string, error)
+	Remove(name string) error
 	Shutdown()
 }
 
@@ -135,8 +148,63 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) tunnels(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"tunnels": s.state.Snapshot(), "now": time.Now().UTC().Format(time.RFC3339)})
+func (s *Server) tunnels(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, map[string]any{"tunnels": s.state.Snapshot(), "now": time.Now().UTC().Format(time.RFC3339)})
+	case http.MethodPost:
+		s.addTunnel(w, r)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+type addRequest struct {
+	Name       string   `json:"name"`
+	Local      string   `json:"local"`
+	HostHeader string   `json:"hostHeader"`
+	Auth       string   `json:"auth"`
+	AllowIPs   []string `json:"allowIPs"`
+}
+
+// addTunnel поднимает туннель на лету: конфиг и перезапуск не нужны.
+func (s *Server) addTunnel(w http.ResponseWriter, r *http.Request) {
+	var req addRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "ожидается JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	local, err := normalizeLocal(req.Local)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	name, err := s.ctl.Add(TunnelSpec{
+		Name: strings.ToLower(strings.TrimSpace(req.Name)), Local: local,
+		HostHeader: req.HostHeader, Auth: req.Auth, AllowIPs: req.AllowIPs,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "name": name})
+}
+
+// normalizeLocal принимает и «3000», и «localhost:3000», и полный URL.
+func normalizeLocal(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", errors.New("local: укажите порт или URL локального сервиса")
+	}
+	if strings.Contains(v, "://") {
+		return v, nil
+	}
+	v = strings.TrimPrefix(v, ":")
+	if _, err := strconv.Atoi(v); err == nil {
+		return "http://localhost:" + v, nil
+	}
+	return "http://" + v, nil
 }
 
 func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +253,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		s.ctl.Disable(name)
 	case "enable":
 		s.ctl.Enable(name)
+	case "remove":
+		if err := s.ctl.Remove(name); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	default:
 		http.NotFound(w, r)
 		return

@@ -53,11 +53,14 @@ type Options struct {
 
 // Supervisor управляет набором туннелей.
 type Supervisor struct {
-	opts   Options
-	state  *clientstate.State
-	logger *slog.Logger
-	mu     sync.Mutex
-	work   map[string]*worker
+	opts    Options
+	state   *clientstate.State
+	logger  *slog.Logger
+	mu      sync.Mutex
+	work    map[string]*worker
+	ctx     context.Context
+	started bool
+	wg      sync.WaitGroup
 }
 
 type worker struct {
@@ -67,6 +70,8 @@ type worker struct {
 	logger  *slog.Logger
 	enabled atomic.Bool
 	wake    chan struct{}
+	closed  chan struct{}
+	once    sync.Once
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	localMu sync.Mutex
@@ -82,24 +87,89 @@ func (e fatalError) Unwrap() error { return e.err }
 func New(opts Options, specs []Spec, state *clientstate.State, logger *slog.Logger) *Supervisor {
 	s := &Supervisor{opts: opts, state: state, logger: logger, work: make(map[string]*worker, len(specs))}
 	for _, spec := range specs {
-		w := &worker{spec: spec, opts: opts, state: state, logger: logger, wake: make(chan struct{}, 1)}
+		w := newWorker(spec, opts, state, logger)
 		w.enabled.Store(true)
 		s.work[spec.Name] = w
 	}
 	return s
 }
 
-// Start запускает все туннели; блокируется до отмены ctx.
+func newWorker(spec Spec, opts Options, state *clientstate.State, logger *slog.Logger) *worker {
+	w := &worker{spec: spec, opts: opts, state: state, logger: logger, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	w.enabled.Store(true)
+	return w
+}
+
+// Start запускает все туннели и ждёт отмены ctx. Туннели, добавленные
+// через Add во время работы, стартуют сразу.
 func (s *Supervisor) Start(ctx context.Context) {
-	var wg sync.WaitGroup
+	s.mu.Lock()
+	s.ctx = ctx
+	s.started = true
+	workers := make([]*worker, 0, len(s.work))
 	for _, w := range s.work {
-		wg.Add(1)
-		go func(w *worker) {
-			defer wg.Done()
-			w.run(ctx)
-		}(w)
+		workers = append(workers, w)
 	}
-	wg.Wait()
+	s.mu.Unlock()
+
+	for _, w := range workers {
+		s.spawn(w)
+	}
+	s.wg.Wait()
+}
+
+func (s *Supervisor) spawn(w *worker) {
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		w.run(ctx)
+	}()
+}
+
+// Add подключает новый туннель на лету (из локального UI) — перезапуск не нужен.
+func (s *Supervisor) Add(spec Spec) error {
+	if spec.Name == "" {
+		spec.Name = RandomName()
+	}
+	s.mu.Lock()
+	if _, ok := s.work[spec.Name]; ok {
+		s.mu.Unlock()
+		return fmt.Errorf("туннель %q уже есть", spec.Name)
+	}
+	w := newWorker(spec, s.opts, s.state, s.logger)
+	s.work[spec.Name] = w
+	started := s.started
+	s.mu.Unlock()
+
+	s.state.AddTunnel(spec.Name, spec.Local)
+	s.state.AddEvent("added", spec.Name, spec.Local)
+	s.logger.Info("туннель добавлен", "name", spec.Name, "local", spec.Local)
+	if started {
+		s.spawn(w)
+	}
+	return nil
+}
+
+// Remove останавливает туннель и убирает его из списка.
+func (s *Supervisor) Remove(name string) error {
+	s.mu.Lock()
+	w, ok := s.work[name]
+	if ok {
+		delete(s.work, name)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("туннель %q не найден", name)
+	}
+	w.stop()
+	s.state.RemoveTunnel(name)
+	s.state.AddEvent("removed", name, "удалён пользователем")
+	s.logger.Info("туннель удалён", "name", name)
+	return nil
 }
 
 // Disable отключает туннель и запрещает авто-реконнект.
@@ -144,6 +214,22 @@ func (s *Supervisor) Names() []string {
 	return out
 }
 
+func (w *worker) stopped() bool {
+	select {
+	case <-w.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+// stop гасит сессию и цикл переподключений: туннель удалён из UI.
+func (w *worker) stop() {
+	w.enabled.Store(false)
+	w.once.Do(func() { close(w.closed) })
+	w.interrupt()
+}
+
 func (w *worker) interrupt() {
 	w.mu.Lock()
 	if w.cancel != nil {
@@ -159,16 +245,20 @@ func (w *worker) setCancel(c context.CancelFunc) {
 }
 
 func (w *worker) run(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go w.monitorLocal(ctx)
 	backoff := minBackoff
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || w.stopped() {
 			return
 		}
 		if !w.enabled.Load() {
 			w.state.SetStatus(w.spec.Name, clientstate.StatusDisabled, "")
 			select {
 			case <-ctx.Done():
+				return
+			case <-w.closed:
 				return
 			case <-w.wake:
 			}
@@ -182,7 +272,7 @@ func (w *worker) run(ctx context.Context) {
 		cancel()
 		w.setCancel(nil)
 
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || w.stopped() {
 			return
 		}
 		if err != nil {

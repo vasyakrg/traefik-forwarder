@@ -17,6 +17,7 @@ TMP="$(mktemp -d)"
 cleanup() {
   [ -n "${PID_SRV:-}" ] && kill "$PID_SRV" 2>/dev/null || true
   [ -n "${PID_CLI:-}" ] && kill "$PID_CLI" 2>/dev/null || true
+  [ -n "${PID_DYN:-}" ] && kill "$PID_DYN" 2>/dev/null || true
   [ -n "${PID_UP:-}" ] && kill "$PID_UP" 2>/dev/null || true
   wait 2>/dev/null || true
   rm -rf "$TMP"
@@ -132,5 +133,44 @@ code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$TMP/cookies" -H 'Host: ui.t
   -H "X-CSRF-Token: $csrf" -X DELETE http://127.0.0.1:18080/api/tokens/newbie)"
 echo "DELETE ui/api/tokens/newbie -> $code"
 [ "$code" = "200" ] || { echo "FAIL: ожидался 200"; exit 1; }
+
+# Клиент без tunnels: достаточно server+token, туннель поднимается на лету из UI.
+cat > "$TMP/tfw-dyn.yaml" <<EOF
+server: http://connect.test.local
+token: "0123456789abcdef0123456789abcdef"
+EOF
+
+"$TMP/tfw" --config "$TMP/tfw-dyn.yaml" --server-addr 127.0.0.1:18080 --no-tui --ui-listen 127.0.0.1:18082 >"$TMP/tfw-dyn.log" 2>&1 &
+PID_DYN=$!
+for _ in $(seq 1 40); do
+  curl -sS -o /dev/null http://127.0.0.1:18082/api/tunnels 2>/dev/null && break
+  sleep 0.25
+done
+
+grep -q "туннели: пока нет" "$TMP/tfw-dyn.log" || { echo "FAIL: клиент не сообщил, что туннелей нет"; cat "$TMP/tfw-dyn.log"; exit 1; }
+
+added="$(curl -sS -H 'Content-Type: application/json' -d '{"name":"dyn","local":"18090"}' http://127.0.0.1:18082/api/tunnels)"
+echo "POST client ui/api/tunnels -> $added"
+name="$(printf '%s' "$added" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')"
+[ -n "$name" ] || { echo "FAIL: клиент не вернул имя туннеля"; exit 1; }
+
+code=""
+for _ in $(seq 1 40); do
+  code="$(http_code "$name.test.local" / 2>/dev/null || true)"
+  [ "$code" = "200" ] && break
+  sleep 0.25
+done
+echo "GET $name.test.local (из UI) -> $code"
+[ "$code" = "200" ] || { echo "FAIL: туннель из UI не работает"; cat "$TMP/tfwd.log" "$TMP/tfw-dyn.log"; exit 1; }
+
+curl -sS -o /dev/null -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:18082/api/tunnels/$name/remove"
+for _ in $(seq 1 40); do
+  curl -sS http://127.0.0.1:18082/api/tunnels | grep -q "\"$name\"" || break
+  sleep 0.25
+done
+if curl -sS http://127.0.0.1:18082/api/tunnels | grep -q "\"$name\""; then
+  echo "FAIL: туннель не удалился из UI"; exit 1
+fi
+echo "туннель $name удалён из UI"
 
 echo "OK"

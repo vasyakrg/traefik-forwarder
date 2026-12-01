@@ -76,3 +76,29 @@ func TestModelKeys(t *testing.T) {
 		t.Fatal("q должен вернуть команду выхода")
 	}
 }
+func TestViewShowsConnectErrorAndConfigPath(t *testing.T) {
+	state := clientstate.New(10, 10)
+	state.AddTunnel("app", "http://localhost:3000")
+	state.SetStatus("app", clientstate.StatusError, "сервер отклонил токен (401)")
+
+	m := New(Options{State: state, Control: &fakeCtl{}, Server: "https://connect.example.com", ConfigPath: "/home/u/.tfw/config.yaml", Version: "test"})
+	updated, _ := m.Update(refreshMsg{})
+	view := updated.(Model).View()
+	t.Logf("View:\n%s", view)
+	if !strings.Contains(view, "✖ app") || !strings.Contains(view, "401") {
+		t.Fatalf("в TUI нет причины сбоя:\n%s", view)
+	}
+	if !strings.Contains(view, "/home/u/.tfw/config.yaml") {
+		t.Fatalf("в TUI нет пути к конфигу:\n%s", view)
+	}
+}
+
+func TestViewEmptyStatePointsToUI(t *testing.T) {
+	state := clientstate.New(10, 10)
+	m := New(Options{State: state, Control: &fakeCtl{}, Server: "https://connect.example.com", UIAddr: "127.0.0.1:4040", Version: "test"})
+	updated, _ := m.Update(refreshMsg{})
+	view := updated.(Model).View()
+	if !strings.Contains(view, "туннелей нет") || !strings.Contains(view, "127.0.0.1:4040") {
+		t.Fatalf("пустой экран не подсказывает, где добавить туннель:\n%s", view)
+	}
+}
